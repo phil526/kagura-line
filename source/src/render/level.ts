@@ -1,0 +1,214 @@
+// Turns a Level into meshes: painted floors, walls, cover, props, doors, lamps and the lift.
+import * as THREE from 'three';
+import { C, CELL, type Level, type Prop } from '../world';
+import { glow, swatch } from './textures';
+
+class Builder {
+  pos: number[] = []; nor: number[] = []; uv: number[] = []; col: number[] = []; idx: number[] = [];
+  quad(p: number[][], n: number[], uv: number[][], c: number[] | number[][] = [1, 1, 1]) {
+    const b = this.pos.length / 3;
+    for (let i = 0; i < 4; i++) {
+      this.pos.push(...p[i]); this.nor.push(...n); this.uv.push(...uv[i]);
+      const cc = Array.isArray(c[0]) ? (c as number[][])[i] : (c as number[]);
+      this.col.push(cc[0], cc[1], cc[2]);
+    }
+    this.idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  /** An axis-aligned box's visible faces (no bottom). */
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, uvScale: number, shade = 1, sides = true) {
+    const s = uvScale, k = shade;
+    this.quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0, 1, 0], [[x0 / s, z1 / s], [x1 / s, z1 / s], [x1 / s, z0 / s], [x0 / s, z0 / s]], [k, k, k]);
+    if (!sides) return;
+    const ks = k * 0.78, kd = k * 0.55;
+    this.quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], [[x0 / s, y0 / s], [x1 / s, y0 / s], [x1 / s, y1 / s], [x0 / s, y1 / s]], [ks, ks, ks]);
+    this.quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [0, 0, -1], [[x1 / s, y0 / s], [x0 / s, y0 / s], [x0 / s, y1 / s], [x1 / s, y1 / s]], [kd, kd, kd]);
+    this.quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1, 0, 0], [[z1 / s, y0 / s], [z0 / s, y0 / s], [z0 / s, y1 / s], [z1 / s, y1 / s]], [k * 0.68, k * 0.68, k * 0.68]);
+    this.quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0], [[z0 / s, y0 / s], [z1 / s, y0 / s], [z1 / s, y1 / s], [z0 / s, y1 / s]], [k * 0.68, k * 0.68, k * 0.68]);
+  }
+  mesh(mat: THREE.Material): THREE.Mesh | null {
+    if (!this.idx.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setIndex(this.idx);
+    g.computeBoundingSphere();
+    return new THREE.Mesh(g, mat);
+  }
+}
+
+export interface PropView { prop: Prop; obj: THREE.Object3D }
+export interface DoorView { obj: THREE.Object3D; light: THREE.Mesh }
+
+export class LevelView {
+  group = new THREE.Group();
+  doors: DoorView[] = [];
+  props: PropView[] = [];
+  liftRing!: THREE.Mesh;
+  liftGlow!: THREE.Mesh;
+  lampSprites: THREE.Mesh[] = [];
+  private mats: THREE.Material[] = [];
+
+  constructor(public lv: Level) {
+    const z = lv.zone.key, W = lv.W, H = lv.H;
+    const floorMat = (n: number) => this.m(new THREE.MeshPhongMaterial({ map: swatch(z, n), vertexColors: true, shininess: 60, specular: new THREE.Color(n === 3 ? 0x3a4a50 : 0x22262a) }));
+    const wallMat = (n: number) => this.m(new THREE.MeshLambertMaterial({ map: swatch(z, n), vertexColors: true }));
+    const floors = [new Builder(), new Builder(), new Builder()];
+    const wallsA = new Builder(), wallsB = new Builder(), caps = new Builder(), blocks = new Builder(), blockTops = new Builder();
+    const wallH = lv.zone.wallH, lowH = 0.55, FS = CELL * 2; // floor swatch spans 2x2 cells
+    const solidish = (c: number) => c === C.WALL || c === C.VOID || c === C.PILLAR;
+    const R = lv.rand;
+    // ---- floors, darker next to walls and cover (painted ambient occlusion)
+    for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
+      const c = lv.at(cx, cz);
+      if (c === C.WALL || c === C.VOID || c === C.PILLAR) continue;
+      const x0 = cx * CELL, x1 = x0 + CELL, z0 = cz * CELL, z1 = z0 + CELL;
+      const occ = (dx: number, dz: number) => { let n = 0; for (const [ax, az] of [[0, 0], [dx, 0], [0, dz], [dx, dz]]) { const k = lv.at(cx + ax + (ax ? 0 : 0), cz + az); if (solidish(k)) n++; } return n; };
+      // corner shade: count walls round each corner
+      const corner = (sx: number, sz: number) => {
+        let n = 0;
+        for (const [ax, az] of [[sx - 1, sz - 1], [sx, sz - 1], [sx - 1, sz], [sx, sz]]) { const k = lv.at(cx + ax, cz + az); if (solidish(k)) n += 1; else if (k === C.BLOCK || k === C.PROP) n += 0.5; }
+        const v = 1 - Math.min(0.62, n * 0.24);
+        return [v, v, v];
+      };
+      void occ;
+      const tint = 0.9 + R() * 0.14;
+      const cs = [corner(0, 1), corner(1, 1), corner(1, 0), corner(0, 0)].map(v => v.map(q => q * tint));
+      const t = lv.floorTex[cz * W + cx] - 1;
+      floors[t].quad([[x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0]], [0, 1, 0], [[x0 / FS, z1 / FS], [x1 / FS, z1 / FS], [x1 / FS, z0 / FS], [x0 / FS, z0 / FS]], cs);
+    }
+    // ---- walls: faces towards the floor; walls on the camera side of a room are kept low so they don't hide it
+    const WS = 3.2;
+    for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
+      const c = lv.at(cx, cz);
+      if (c !== C.WALL && c !== C.PILLAR) continue;
+      const open = (k: number) => k === C.FLOOR || k === C.DOOR || k === C.BLOCK || k === C.PROP;
+      const below = lv.at(cx, cz + 1), above = lv.at(cx, cz - 1);
+      const camSide = c === C.WALL && open(above) && !open(below);
+      const h = camSide ? lowH : wallH;
+      const x0 = cx * CELL, x1 = x0 + CELL, z0 = cz * CELL, z1 = z0 + CELL;
+      const b = (cx * 7 + cz * 13) % 5 === 0 ? wallsB : wallsA;
+      const sh = 0.82 + ((cx * 31 + cz * 17) % 7) * 0.03;
+      if (open(below)) b.quad([[x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], [[x0 / WS, 0], [x1 / WS, 0], [x1 / WS, h / WS], [x0 / WS, h / WS]], [[0.55 * sh, 0.55 * sh, 0.55 * sh], [0.55 * sh, 0.55 * sh, 0.55 * sh], [sh, sh, sh], [sh, sh, sh]]);
+      if (open(above)) b.quad([[x1, 0, z0], [x0, 0, z0], [x0, h, z0], [x1, h, z0]], [0, 0, -1], [[x1 / WS, 0], [x0 / WS, 0], [x0 / WS, h / WS], [x1 / WS, h / WS]], [[0.4, 0.4, 0.4], [0.4, 0.4, 0.4], [0.7, 0.7, 0.7], [0.7, 0.7, 0.7]]);
+      if (open(lv.at(cx + 1, cz))) b.quad([[x1, 0, z1], [x1, 0, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], [[z1 / WS, 0], [z0 / WS, 0], [z0 / WS, h / WS], [z1 / WS, h / WS]], [[0.45 * sh, 0.45 * sh, 0.45 * sh], [0.45 * sh, 0.45 * sh, 0.45 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh]]);
+      if (open(lv.at(cx - 1, cz))) b.quad([[x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]], [-1, 0, 0], [[z0 / WS, 0], [z1 / WS, 0], [z1 / WS, h / WS], [z0 / WS, h / WS]], [[0.45 * sh, 0.45 * sh, 0.45 * sh], [0.45 * sh, 0.45 * sh, 0.45 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh]]);
+      // a dark top, lit a little along the edge that faces the room
+      const k = c === C.PILLAR ? 0.5 : 0.28;
+      caps.quad([[x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0]], [0, 1, 0], [[x0 / 4, z1 / 4], [x1 / 4, z1 / 4], [x1 / 4, z0 / 4], [x0 / 4, z0 / 4]], [k, k, k]);
+    }
+    // ---- low cover blocks
+    for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
+      if (lv.at(cx, cz) !== C.BLOCK) continue;
+      const x0 = cx * CELL + 0.06, x1 = x0 + CELL - 0.12, z0 = cz * CELL + 0.06, z1 = z0 + CELL - 0.12, h = 1.15;
+      blocks.box(x0, 0, z0, x1, h, z1, 2.2, 0.95);
+      blockTops.box(x0, h, z0, x1, h + 0.01, z1, CELL, 1, false);
+    }
+    const add = (m: THREE.Mesh | null) => { if (m) { m.receiveShadow = false; this.group.add(m); } };
+    floors.forEach((f, i) => add(f.mesh(floorMat(i + 1))));
+    add(wallsA.mesh(wallMat(4)));
+    add(wallsB.mesh(wallMat(5)));
+    add(caps.mesh(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9), vertexColors: true, color: 0x555555 }))));
+    add(blocks.mesh(wallMat(5)));
+    add(blockTops.mesh(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9), vertexColors: true }))));
+    // ---- props
+    for (const p of lv.props) if (!p.dead) { const o = this.propMesh(p); this.group.add(o); this.props.push({ prop: p, obj: o }); }
+    // ---- doors
+    const doorMat = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 8) }));
+    for (const d of lv.doors) {
+      const g = new THREE.Group();
+      const m = new THREE.Mesh(new THREE.BoxGeometry(d.w, wallH, 0.5), doorMat);
+      m.position.y = wallH / 2; g.add(m);
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(d.w * 0.7, 0.18), new THREE.MeshBasicMaterial({ color: 0xff3050 }));
+      strip.position.set(0, wallH - 0.4, 0.26); g.add(strip);
+      g.position.set(d.x, 0, d.z);
+      this.group.add(g);
+      this.doors.push({ obj: g, light: strip });
+    }
+    // ---- lamp pools (painted light on the floor) and fixtures
+    const pool = (x: number, zz: number, col: THREE.Color, size: number, op: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: glow(), color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2; m.position.set(x, 0.03, zz); this.group.add(m);
+      return m;
+    };
+    const lamps = [...lv.rooms.flatMap(r => r.lamps), ...lv.corridorLamps];
+    for (const l of lamps) {
+      const col = new THREE.Color(...lv.zone.lamps[l.col]);
+      pool(l.x, l.z, col, 7.5, 0.16);
+
+    }
+    // ---- lift pad
+    if (!lv.boss) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.85, 48), new THREE.MeshBasicMaterial({ color: 0x40ffd0, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
+      ring.rotation.x = -Math.PI / 2; ring.position.set(lv.lift.x, 0.05, lv.lift.z); this.group.add(ring); this.liftRing = ring;
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.6, 0.12, 32), this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9) })));
+      plate.position.set(lv.lift.x, 0.06, lv.lift.z); this.group.add(plate);
+      this.liftGlow = pool(lv.lift.x, lv.lift.z, new THREE.Color(0.25, 1, 0.8), 5, 0.0);
+      this.liftGlow.position.y = 0.14;
+    }
+  }
+
+  private m<T extends THREE.Material>(m: T): T { this.mats.push(m); return m; }
+
+  private propMesh(p: Prop): THREE.Object3D {
+    const z = this.lv.zone.key;
+    const g = new THREE.Group();
+    g.position.set(p.x, 0, p.z);
+    if (p.kind === 'long') {
+      const sideMat = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 6, false) }));
+      const endMat = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 6, false), color: 0x9a9a9a }));
+      const topMat = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 6, false), color: 0xbbbbbb }));
+      const w = p.w - 0.2, d = p.d - 0.2;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(w, p.h, d), w > d ? [endMat, endMat, topMat, topMat, sideMat, sideMat] : [sideMat, sideMat, topMat, topMat, endMat, endMat]);
+      box.position.y = p.h / 2; g.add(box);
+    } else if (p.kind === 'drum') {
+      const red = this.lv.rand() < 0.7;
+      const m = this.m(new THREE.MeshLambertMaterial({ color: red ? 0xa8302a : 0x3a5a8a }));
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, p.h, 14), m); cyl.position.y = p.h / 2; g.add(cyl);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 4, 14), this.m(new THREE.MeshLambertMaterial({ color: 0x2a2a2a })));
+      rim.rotation.x = Math.PI / 2; rim.position.y = p.h; g.add(rim);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.57, 0.57, 0.16, 14, 1, true), this.m(new THREE.MeshLambertMaterial({ color: 0xd8b030 })));
+      band.position.y = p.h * 0.55; g.add(band);
+      (p as any).explosive = red;
+    } else if (p.kind === 'console') {
+      const top = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 7, false) }));
+      const side = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 5, false), color: 0x888888 }));
+      const b = new THREE.Mesh(new THREE.BoxGeometry(1.7, p.h, 1.3), [side, side, top, side, side, side]); b.position.y = p.h / 2; g.add(b);
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.35), new THREE.MeshBasicMaterial({ color: new THREE.Color(...this.lv.zone.lamps[2]).multiplyScalar(0.9) }));
+      scr.position.set(0, p.h * 0.62, 0.66); g.add(scr);
+    } else {
+      const top = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 7, false) }));
+      const side = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 7, false), color: 0x9a9a9a }));
+      const s = p.kind === 'box' ? 1.1 : 1.7;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(s, p.h, s), [side, side, top, side, side, side]);
+      b.position.y = p.h / 2; b.rotation.y = p.rot; g.add(b);
+    }
+    return g;
+  }
+
+  update(dt: number, t: number) {
+    this.lv.doors.forEach((d, i) => {
+      d.t += ((d.open ? 1 : 0) - d.t) * Math.min(1, dt * 7);
+      const v = this.doors[i];
+      v.obj.position.y = -this.lv.zone.wallH * d.t * 0.98;
+      (v.light.material as THREE.MeshBasicMaterial).color.setHex(d.open ? 0x40ff90 : 0xff3050);
+    });
+    if (this.liftRing) {
+      const on = this.lv.lift.active;
+      (this.liftRing.material as THREE.MeshBasicMaterial).opacity = on ? 0.55 + Math.sin(t * 5) * 0.3 : 0.18;
+      this.liftRing.scale.setScalar(on ? 1 + (t * 0.6 % 1) * 0.15 : 1);
+      (this.liftGlow.material as THREE.MeshBasicMaterial).opacity = on ? 0.5 + Math.sin(t * 5) * 0.2 : 0;
+    }
+  }
+
+  removeProp(p: Prop) {
+    const i = this.props.findIndex(v => v.prop === p);
+    if (i >= 0) { this.group.remove(this.props[i].obj); this.props.splice(i, 1); }
+  }
+
+  dispose() {
+    this.group.traverse(o => { if ((o as THREE.Mesh).geometry) (o as THREE.Mesh).geometry.dispose(); });
+    for (const m of this.mats) m.dispose();
+  }
+}

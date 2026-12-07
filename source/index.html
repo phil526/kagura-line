@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#050708">
+<title>KAGURA LINE</title>
+<meta name="claude:search" content="A top-down twin-stick shooter in a rainy 1990s anime look. Climb a space-elevator tether floor by floor, clearing locked rooms of drones, crawlers and android pickets, then face the Warden Core at the top. Plays with touch sticks, keyboard and mouse, or a game controller.">
+</head>
+<body>
+<div id="loading">KAGURA LINE · LOADING THE TETHER…</div>
+<canvas id="game"></canvas>
+<div id="title"><img id="titleart" alt=""><div id="logo"><b>KAGURA</b><b>LINE</b><i>カグラ・ライン · CLIMB THE TETHER</i></div><div id="ver"></div></div>
+<div id="hud">
+  <div id="tl"><div id="floor"></div><div id="zone"></div><div id="score"></div></div>
+  <div id="status"></div>
+  <div id="bossbar"><span>WARDEN CORE</span><div><b id="bossfill"></b></div></div>
+  <canvas id="minimap" width="168" height="120"></canvas>
+  <div id="chain"></div>
+  <div id="bl">
+    <img id="portrait" alt="">
+    <div id="bars">
+      <div class="row"><span>HP</span><div class="bar"><b id="hpbar"></b></div><em id="hpnum"></em></div>
+      <div class="row" id="pulse"><span>PULSE</span><div class="bar"><b id="pulsebar"></b></div></div>
+      <div class="row" id="surge"><span>SURGE</span><div class="bar"><b id="surgebar"></b></div></div>
+    </div>
+  </div>
+  <div id="power"></div>
+  <div id="radio"><img id="radioface" alt=""><div><span>OPERATOR</span><p id="radiotext"></p></div></div>
+  <div id="pausebtn">II</div>
+</div>
+<div id="banner"></div>
+<div id="touch"></div>
+<div id="menu"></div>
+<div id="fade"></div>
+<div id="xbox"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
