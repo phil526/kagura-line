@@ -144,7 +144,8 @@ export function buildPart(name: string, opts: { paint?: Paint; ink?: number; ink
     mesh.userData.matName = pc.mat;
     if (pc.emit) mesh.userData.eye = true;
     g.add(mesh);
-    if (w > 0 && !pc.emit) { const o = new THREE.Mesh(hull(pc.geo, w), inkMat(opts.inkCol)); o.userData.ink = true; g.add(o); }
+    // 0.11.0: fine detail (materials named *Det: screws, slots, rail teeth, labels) carries no ink, so it stays crisp
+    if (w > 0 && !pc.emit && !/Det$/.test(pc.mat)) { const o = new THREE.Mesh(hull(pc.geo, w), inkMat(opts.inkCol)); o.userData.ink = true; g.add(o); }
   }
   if (opts.mirror) g.scale.x = -1;
   return g;

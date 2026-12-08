@@ -32,6 +32,8 @@ export class Level {
   props: Prop[] = [];
   corridorLamps: Lamp[] = [];
   lift = { x: 0, z: 0, active: false };
+  /** 0.11.0: the lift station's solid parts (gantry, kiosk, power cabinet), as boxes on the floor plan. */
+  blockers: { x0: number; z0: number; x1: number; z1: number }[] = [];
   start = { x: 0, z: 0 };
   rand: () => number;
 
@@ -133,8 +135,21 @@ export class Level {
     this.start = { x: (s.x0 + s.w / 2) * CELL, z: (s.z0 + s.h - 2) * CELL };
     const last = this.rooms[this.rooms.length - 1];
     this.lift = { x: (last.x0 + last.w / 2) * CELL, z: (last.z0 + 1.5) * CELL, active: false };
-    // the lift pad must stay clear
-    if (!this.boss) for (let z = last.z0; z < last.z0 + 3; z++) for (let x = Math.floor(last.x0 + last.w / 2) - 2; x <= Math.floor(last.x0 + last.w / 2) + 1; x++) this.clear(x, z);
+    // the lift pad and its station must stay clear: 4 m either side, from the wall to 3 m in front
+    if (!this.boss) {
+      const L = this.lift;
+      for (let z = last.z0; z < last.z0 + 3; z++) for (let x = Math.floor((L.x - 4) / CELL); x <= Math.floor((L.x + 3.99) / CELL); x++) this.clear(x, z);
+      // and the lit approach in front of the pad
+      for (let z = last.z0 + 3; z < Math.min(last.z0 + 5, last.z0 + last.h - 1); z++) for (let x = Math.floor((L.x - 1.2) / CELL); x <= Math.floor((L.x + 1.19) / CELL); x++) this.clear(x, z);
+      const B = (x0: number, z0: number, x1: number, z1: number) => this.blockers.push({ x0: L.x + x0, z0: L.z + z0, x1: L.x + x1, z1: L.z + z1 });
+      B(-2.8, -3.1, 2.8, -2.25); B(-0.85, -2.3, -0.4, -1.5); B(0.4, -2.3, 0.85, -1.5); B(2.45, -1.0, 3.05, -0.4); B(-3.4, -1.5, -2.4, -0.7);
+    }
+  }
+
+  /** Is a circle touching one of the lift station's solid parts? */
+  blocked(x: number, z: number, r: number): boolean {
+    for (const b of this.blockers) if (x + r > b.x0 && x - r < b.x1 && z + r > b.z0 && z - r < b.z1) return true;
+    return false;
   }
 
   private clear(x: number, z: number) {
@@ -222,7 +237,7 @@ export class Level {
     for (let z = r.z0 + 1; z < r.z0 + r.h - 1; z++) for (let x = r.x0 + 1; x < r.x0 + r.w - 1; x++) {
       if (this.at(x, z) !== C.FLOOR) continue;
       const wx = (x + 0.5) * CELL, wz = (z + 0.5) * CELL;
-      if (Math.hypot(wx - awayX, wz - awayZ) >= minD) out.push([wx, wz]);
+      if (Math.hypot(wx - awayX, wz - awayZ) >= minD && !this.blocked(wx, wz, 1.0)) out.push([wx, wz]);
     }
     return out;
   }

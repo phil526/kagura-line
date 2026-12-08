@@ -36,6 +36,7 @@ export interface Rig {
   parts: THREE.Mesh[];
   hair?: THREE.Group;
   neck?: THREE.Object3D;   // where the scarf hangs from
+  heatMats?: THREE.MeshToonMaterial[]; ammoMats?: THREE.MeshToonMaterial[];
   eyes?: THREE.Mesh[];
   model?: CourierModel;     // 0.5.0: the rigged 3D courier, posed from this stand-in
   flatShadow?: THREE.Object3D[]; reflection?: THREE.Object3D[];   // 0.5.2
@@ -169,7 +170,8 @@ export function makeHero(ghost?: THREE.Material): Rig {
     if (m.userData.eye) { m.material = (m.material as THREE.Material).clone(); eyes.push(m); return; }
     m.material = rimify(m.material as THREE.MeshToonMaterial, rim, heroFx.rim);
   });
-  const rig: Rig = { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root), hair, neck, eyes, heavy, carbine };
+  const heatMats: THREE.MeshToonMaterial[] = [], ammoMats: THREE.MeshToonMaterial[] = [];
+  const rig: Rig = { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root), hair, neck, eyes, heavy, carbine, heatMats, ammoMats };
   // 0.5.0: the rigged 3D courier wears the stand-in's pose; the stand-in hides, all but its carbine
   const src = courierSource;
   if (src) {
@@ -196,6 +198,13 @@ export function makeHero(ghost?: THREE.Material): Rig {
       if (!ghost) { rig.flatShadow = model.flat('shadow', null); rig.reflection = model.flat('reflect', src.texture); }
     }
   }
+  // 0.11.0: the parts of each gun that come alive (after the recolour above, which hands out new materials)
+  if (!ghost) gun.traverse(q => {
+    const m = q as THREE.Mesh;
+    if (!m.isMesh || m.userData.ink) return;
+    if (m.userData.matName === 'KL_HeatCoil') heatMats.push(m.material as THREE.MeshToonMaterial);
+    if (m.userData.matName === 'KL_AmmoLed') { const mm = (m.material as THREE.MeshToonMaterial); mm.emissiveIntensity = 1; ammoMats.push(mm); }
+  });
   return rig;
 }
 /** Which way the generated model faces in its own file (turned so it faces +Z like the stand-in). */
@@ -203,11 +212,21 @@ const COURIER_FACING = 0;
 const CARBINE_MZ = new THREE.Vector3(0, 0.02, 0.68);
 /** 0.10.0: where each heavy weapon's shots leave, in the gun's frame (tools/blender/make_models.py make_weapons). */
 export const HEAVY_MZ: Record<string, THREE.Vector3> = {
-  scatter: new THREE.Vector3(0, 0.03, 0.72), cutter: new THREE.Vector3(0, 0.02, 0.5), blade: new THREE.Vector3(0, 0, 0.6),
-  emp: new THREE.Vector3(0, 0.03, 0.49), arc: new THREE.Vector3(0, 0.03, 0.52), line: new THREE.Vector3(0, 0.02, 0.89),
-  twin: new THREE.Vector3(0, 0.02, 0.24), cable: new THREE.Vector3(0, 0.05, 0.44), grapple: new THREE.Vector3(0, 0.02, 0.5),
-  mines: new THREE.Vector3(0, 0.05, 0.32),
+  scatter: new THREE.Vector3(0, 0.03, 0.72), cutter: new THREE.Vector3(0, 0.02, 0.53), blade: new THREE.Vector3(0, 0, 0.6),
+  emp: new THREE.Vector3(0, 0.03, 0.5), arc: new THREE.Vector3(0, 0.03, 0.54), line: new THREE.Vector3(0, 0.02, 0.9),
+  twin: new THREE.Vector3(0, 0.03, 0.31), cable: new THREE.Vector3(0, 0.05, 0.48), grapple: new THREE.Vector3(0, 0.02, 0.53),
+  mines: new THREE.Vector3(0, 0.04, 0.33),
 };
+const HEAT_HOT = new THREE.Color(0xff5a10), AMMO_OK = new THREE.Color(0x40ff90), AMMO_LOW = new THREE.Color(0xffb030), AMMO_OUT = new THREE.Color(0xff3020);
+/** 0.11.0: the guns' live details. heat 0..1 makes the muzzle rings and cooling fins glow; ammo 0..1 turns the round
+ *  counters from green to amber to a blinking red (pass -1 for the carbine, which never runs dry). */
+export function gunGlow(rig: Rig, heat: number, ammo: number, t: number) {
+  const h = heat * heat;
+  for (const m of rig.heatMats ?? []) { m.emissive.copy(HEAT_HOT).multiplyScalar(h * 1.6); }
+  const c = ammo < 0 || ammo > 0.5 ? AMMO_OK : ammo > 0.2 ? AMMO_LOW : AMMO_OUT;
+  const k = ammo >= 0 && ammo <= 0.2 ? (Math.sin(t * 14) > 0 ? 1 : 0.15) : 1;
+  for (const m of rig.ammoMats ?? []) { m.color.copy(c); m.emissive.copy(c).multiplyScalar(k); }
+}
 /** Put a heavy weapon (or '' for the carbine) in the courier's hands. */
 export function setHeavy(rig: Rig, id: string) {
   if (!rig.heavy) return;

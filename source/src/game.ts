@@ -7,7 +7,7 @@ import { LevelView } from './render/level';
 import { Fx } from './render/fx';
 import { flashes } from './render/fx';
 import { fadeFx } from './render/fade';
-import { setHeavy } from './render/toon';
+import { setHeavy, gunGlow } from './render/toon';
 import { buildPart, has } from './render/models';
 import { angDiff, heroFx, heroLight, makeBoss, makeCrawler, makeGull, makeHauler, makeHero, makePicket, makeTurret, poseBiped, toon, type FoeRig, type Rig } from './render/toon';
 import { HeroFx } from './render/herofx';
@@ -122,6 +122,7 @@ export class Game {
   }
   levelT = 0;
   heldShown = ''; private swapT = 0; private swapTo = '';
+  gunHeat = 0; private lastRecoil = 0;
   flickerT = 0; flickX = 0; flickZ = 0;
   private droneObj: THREE.Group | null = null; private droneCd = 0; private shieldObj: THREE.Mesh | null = null;
   private echoes: { x: number; z: number; t: number; obj: THREE.Object3D }[] = [];
@@ -236,8 +237,7 @@ export class Game {
     this.placeHero(); this.hfx.reset();
     heroLight.dissolve.value = 0; if (this.hero.model?.gun) this.hero.model.gun.visible = true;
     this.hero.gun.visible = true; if (this.floorGun) { this.scene.remove(this.floorGun.o); this.floorGun = null; } this.p.wake = 0;
-    // 0.10.0: the lift pad he arrives on (and wakes up on after a fall)
-    if (has('KLX_liftPad')) { const pad = buildPart('KLX_liftPad', { ink: 0.03 }); if (pad) { pad.position.set(this.level.start.x, 0, this.level.start.z); this.view.group.add(pad); } }
+    // (the lift pad he arrives on, and wakes up on after a fall, is built by the level view: render/liftfx.ts)
     for (const o of this.hiddenInk) o.visible = true; this.hiddenInk = [];
     this.layCables();
     // turrets placed in the bigger fight rooms (later floors)
@@ -312,8 +312,12 @@ export class Game {
   // ------------------------------------------------------------------ player
   moveCircle(x: number, z: number, dx: number, dz: number, r: number): [number, number] {
     const lv = this.level;
+    // 0.11.0: the lift station's parts stop him too. Anything already inside one (a foe that spawned there) may
+    // still move, so nothing is ever stuck.
+    const inside = lv.blockers.length > 0 && lv.blocked(x, z, r);
     const test = (px: number, pz: number) => {
       for (let a = 0; a < 8; a++) { const ang = (a / 8) * Math.PI * 2; if (lv.solid(px + Math.cos(ang) * r, pz + Math.sin(ang) * r)) return true; }
+      if (!inside && lv.blockers.length > 0 && lv.blocked(px, pz, r)) return true;
       return lv.solid(px, pz);
     };
     let nx = x + dx, nz = z;
@@ -386,6 +390,12 @@ export class Game {
     const speed = p.roll > 0 ? 0 : Math.hypot(vx, vz);
     const swing = p.meleeT > 0 ? 1 - p.meleeT / MELEE_T : 0;
     poseBiped(this.hero, this.time, speed, swing > 0 ? p.meleeYaw : p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3, shot: swing > 0 ? undefined : p.shotYaw, melee: swing });
+    // 0.11.0: the gun in his hands heats up as it fires (muzzle rings and fins glow, then cool) and its round counter
+    // runs from green to red
+    if (p.recoil > this.lastRecoil + 0.01) this.gunHeat = Math.min(1, this.gunHeat + 0.05 + 0.06 * p.recoil);
+    else if (p.recoil > 0.3) this.gunHeat = Math.min(1, this.gunHeat + dt * 0.6);
+    this.gunHeat = Math.max(0, this.gunHeat - dt * 0.3); this.lastRecoil = p.recoil;
+    { const wd = this.heldShown ? WEAPONS[this.heldShown as WeaponId] : undefined; gunGlow(this.hero, this.gunHeat, wd ? this.arsenal.ammo / wd.max : -1, this.time); }
     this.placeHero();
     // fire: after the pose, so the shot leaves this frame's muzzle along this frame's aim
     { const m = this.hero.muzzle.getWorldPosition(_m); this.gunY = m.y; p.shotYaw = this.shotYaw(m); }
