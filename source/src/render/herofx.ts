@@ -14,7 +14,7 @@ class Chain {
       this.pts.push(new THREE.Vector3()); this.prev.push(new THREE.Vector3());
       const k = 1 - i / SEG * 0.45;
       const m = new THREE.Mesh(new THREE.BoxGeometry(w * k, 0.03, len * 1.15), toonMat(col));
-      const ink = new THREE.Mesh(new THREE.BoxGeometry(w * k + 0.04, 0.07, len * 1.15 + 0.03), inkMat()); ink.userData.ink = true; m.add(ink);
+      const ink = new THREE.Mesh(new THREE.BoxGeometry(w * k + 0.025, 0.05, len * 1.15 + 0.02), inkMat()); ink.userData.ink = true; m.add(ink);
       scene.add(m); this.meshes.push(m);
     }
   }
@@ -58,8 +58,8 @@ export class HeroFx {
   private anchor = new THREE.Vector3(); private back = new THREE.Vector3();
 
   constructor(private scene: THREE.Scene, private hero: Rig) {
-    this.scarfA = new Chain(scene, 0.15, 0.17, 0xd83040, 0.0);
-    this.scarfB = new Chain(scene, 0.12, 0.13, 0xb82838, 0.0);
+    this.scarfA = new Chain(scene, 0.15, 0.11, 0x8c2228, 0.0);
+    this.scarfB = new Chain(scene, 0.12, 0.09, 0x701a20, 0.0);
     // aim ring + arrow (flat on the floor)
     const ringMat = new THREE.MeshBasicMaterial({ color: 0x60f0ff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 40), ringMat); this.ring.rotation.x = -Math.PI / 2; scene.add(this.ring);
@@ -97,7 +97,7 @@ export class HeroFx {
       const a2 = this.anchor.clone().addScaledVector(new THREE.Vector3(Math.cos(h.root.rotation.y), 0, -Math.sin(h.root.rotation.y)), 0.08);
       this.scarfB.step(a2, this.back, wind.multiplyScalar(0.8), dt, t + 1);
     }
-    this.scarfA.visible = this.scarfB.visible = visible;
+    this.scarfA.visible = this.scarfB.visible = visible && !h.model;   // the 3D courier wears his own scarf
     // aim ring + arrow
     const alive = p.dead === 0;
     this.ring.visible = this.arrow.visible = alive;

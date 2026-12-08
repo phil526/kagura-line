@@ -3,11 +3,17 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import castUrl from '../../assets/packed/kl_cast.glb?url';
 import propsUrl from '../../assets/packed/kl_props.glb?url';
 import type { ZoneKey } from '../zones';
 import { ramp } from './textures';
+import { setCourierSource } from './courier';
+// 0.5.0: the courier as a rigged 3D model (tools/rider3d/README.md), its colour texture beside it as a JPEG.
+// Optional: the jointed stand-in is used if these are missing or fail to load.
+const courierFiles = import.meta.glob('../../assets/models/kl_courier.{glb,jpg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const courierGlb = Object.entries(courierFiles).find(([k]) => k.endsWith('.glb'))?.[1];
+const courierJpg = Object.entries(courierFiles).find(([k]) => k.endsWith('.jpg'))?.[1];
 
 export interface Piece { geo: THREE.BufferGeometry; mat: string; col: number; emit: number }
 const kit = new Map<string, Piece[]>();
@@ -50,6 +56,18 @@ export async function loadModels() {
     } catch (e) { modelErrors.push(String(e)); }
   }
   modelsReady = kit.size > 0;
+  if (courierGlb) {
+    try {
+      const buf = await bytes(courierGlb);
+      const g = await new Promise<any>((res, rej) => loader.parse(buf, '', res, rej));
+      let texture: THREE.Texture | null = null;
+      if (courierJpg) {
+        texture = await new THREE.TextureLoader().loadAsync(courierJpg);
+        texture.flipY = false; texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+      }
+      setCourierSource({ scene: g.scene, texture });
+    } catch (e) { modelErrors.push('courier: ' + e); }
+  }
 }
 
 export function has(name: string) { return kit.has(name); }
@@ -121,4 +139,27 @@ export function buildPart(name: string, opts: { paint?: Paint; ink?: number; ink
   }
   if (opts.mirror) g.scale.x = -1;
   return g;
+}
+
+/** Many copies of Blender parts baked into one mesh per material (0.5.0 wall dressing: one draw call per material,
+ *  however many wall faces and pillars a deck has). No ink: these sit flat on walls. */
+export function mergeParts(items: { name: string; m: THREE.Matrix4 }[]): THREE.Group {
+  const by = new Map<string, { geos: THREE.BufferGeometry[]; col: number; emit: number }>();
+  for (const it of items) for (const pc of kit.get(it.name) ?? []) {
+    const k = pc.col + '/' + pc.emit;
+    let e = by.get(k);
+    if (!e) { e = { geos: [], col: pc.col, emit: pc.emit }; by.set(k, e); }
+    const g = pc.geo.clone(); g.applyMatrix4(it.m);
+    for (const a of Object.keys(g.attributes)) if (a !== 'position' && a !== 'normal') g.deleteAttribute(a);
+    e.geos.push(g);
+  }
+  const out = new THREE.Group();
+  for (const e of by.values()) {
+    const geo = mergeGeometries(e.geos.map(g => g.index ? g.toNonIndexed() : g));
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, toonMat(e.col, e.emit));
+    if (e.emit) mesh.userData.eye = true;
+    out.add(mesh);
+  }
+  return out;
 }

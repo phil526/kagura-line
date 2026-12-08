@@ -112,6 +112,11 @@ PIPE_B = mat('PipeBlue', 0x3a6a80)
 CABLE = mat('Cable', 0x18181c)
 SEAT = mat('Seat', 0x2a6a8a)
 TILE = mat('Tile', 0xc8c8c0)
+# 0.5.0 dressing (Philip: "busier props/walls", more realistic): dials, worn steel, hazard paint
+GAUGE = mat('Gauge', 0xd6d2c4)
+NEEDLE = mat('Needle', 0x8a1e1a)
+STEEL_W = mat('SteelWorn', 0x6c7178)
+RUBBER = mat('Rubber', 0x1c1d20)
 
 
 # ------------------------------------------------------------ helpers, in three.js coordinates
@@ -681,6 +686,130 @@ def make_props():
     return out
 
 
+# ============================================================ 0.5.0: walls, pillars, door frames, lift pad, busier props
+def bolts(xs, y, z, r=0.03, m=None):
+    return [cyl(r, 0.03, (x, y, z), m or STEEL_W, axis='z', verts=6, smooth=False) for x in xs]
+
+
+def hazard_band(w, h, loc, depth=0.02, n=None):
+    """Yellow plate with dark diagonal stripes, facing +z."""
+    x0, y0, z0 = loc
+    p = [box((w, h, depth), loc, HAZ)]
+    n = n or max(2, int(w / 0.22))
+    for k in range(n):
+        x = x0 - w / 2 + (k + 0.5) * w / n
+        p.append(box((w / n * 0.45, h * 1.32, 0.01), (x, y0, z0 + depth / 2 + 0.004), HAZK, r=rot3(0, 0, 0.7)))
+    return p
+
+
+def gauge(loc, r=0.09):
+    x, y, z = loc
+    return [cyl(r + 0.015, 0.04, (x, y, z), STEEL_D, axis='z', verts=14), cyl(r, 0.012, (x, y, z + 0.025), GAUGE, axis='z', verts=14),
+            box((0.012, r * 0.85, 0.008), (x + r * 0.2, y + r * 0.25, z + 0.035), NEEDLE, r=rot3(0, 0, -0.7))]
+
+
+def make_dressing():
+    out = []
+    # ---- every tall wall face: kick plate, seams, a ledge and conduit (2 m = one cell, face at z = 0)
+    p = [box((2.0, 0.3, 0.07), (0, 0.15, 0.035), STEEL_D, bevel=0.01)]
+    p += bolts([-0.75, -0.25, 0.25, 0.75], 0.15, 0.075)
+    p += [box((0.07, 2.5, 0.05), (-0.98, 1.55, 0.025), DARK2), box((2.0, 0.08, 0.12), (0, 2.35, 0.06), STEEL, bevel=0.01),
+          cyl(0.03, 2.0, (0, 0.48, 0.05), CABLE, axis='x', verts=6), box((0.06, 0.08, 0.08), (0.6, 0.48, 0.04), STEEL_D),
+          box((0.06, 0.08, 0.08), (-0.4, 0.48, 0.04), STEEL_D)]
+    out.append(join('KLW_trim', p))
+    # ---- wall air conditioner with a fan
+    p = [box((1.15, 0.8, 0.5), (0, 1.95, 0.25), STEEL_W, bevel=0.03), box((1.0, 0.05, 0.3), (0, 1.52, 0.28), STEEL_D)]
+    p += [torus(0.28, 0.025, (-0.18, 1.95, 0.51), STEEL_D, axis='z', maj=20, mn=5), cyl(0.27, 0.01, (-0.18, 1.95, 0.49), DARK, axis='z', verts=20),
+          cyl(0.06, 0.05, (-0.18, 1.95, 0.52), STEEL, axis='z', verts=8)]
+    for k in range(5):
+        a = k / 5 * math.tau
+        p.append(box((0.07, 0.22, 0.015), (-0.18 + math.sin(a) * 0.13, 1.95 + math.cos(a) * 0.13, 0.515), STEEL, r=rot3(0.3, 0, -a)))
+    for k in range(4):
+        p.append(box((0.02, 0.56, 0.03), (-0.18 - 0.21 + k * 0.14, 1.95, 0.535), STEEL_D))
+    for j in range(5):
+        p.append(box((0.3, 0.025, 0.05), (0.35, 1.72 + j * 0.11, 0.51), DARK, r=rot3(0.5, 0, 0)))
+    p += [cyl(0.025, 1.5, (0.5, 0.8, 0.08), PIPE, verts=6), box((0.1, 0.06, 0.1), (0.5, 1.55, 0.08), STEEL_D)]
+    out.append(join('KLW_ac', p))
+    # ---- electrical panel with gauges and a conduit to the floor
+    p = [box((0.85, 1.05, 0.22), (0, 1.5, 0.11), STEEL_D, bevel=0.02), box((0.75, 0.95, 0.02), (0, 1.5, 0.225), STEEL_W)]
+    for gx in (-0.22, 0.0, 0.22):
+        p += gauge((gx, 1.78, 0.24))
+    for k in range(4):
+        p.append(box((0.05, 0.1, 0.04), (-0.24 + k * 0.16, 1.45, 0.25), RUBBER))
+    p += [cyl(0.04, 0.05, (0.25, 1.2, 0.25), RED, axis='z', verts=10), cyl(0.04, 0.05, (0.1, 1.2, 0.25), LED_G, axis='z', verts=10)]
+    p += hazard_band(0.5, 0.08, (-0.1, 1.15, 0.24), n=4)
+    p += [cyl(0.045, 0.98, (-0.25, 0.49, 0.08), STEEL, verts=8), cyl(0.045, 0.98, (0.25, 0.49, 0.08), CABLE, verts=8)]
+    out.append(join('KLW_panel', p))
+    # ---- pillar dressing (centre of a 2 m cell, 3.2 m tall: the game scales it to the zone's wall height)
+    H = 3.2
+    p = [box((2.08, 0.22, 2.08), (0, 0.11, 0), STEEL_D, bevel=0.02), box((2.06, 0.14, 2.06), (0, H - 0.07, 0), STEEL_D, bevel=0.02)]
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            p.append(box((0.16, H - 0.3, 0.16), (sx * 0.98, H / 2, sz * 0.98), STEEL_W, bevel=0.015))
+    for a in range(4):
+        ang = a * math.pi / 2
+        band = hazard_band(1.7, 0.36, (0, 0.5, 1.01), n=7)
+        for o in band:
+            o.matrix_world = Matrix.Rotation(ang, 4, 'Z') @ o.matrix_world
+            apply_all(o)
+        p += band
+        for yy in (1.4, 2.6):
+            for b in bolts([-0.6, 0.6], yy, 1.01, r=0.035):
+                b.matrix_world = Matrix.Rotation(ang, 4, 'Z') @ b.matrix_world
+                apply_all(b)
+                p.append(b)
+    out.append(join('KLW_pillar', p))
+    # ---- door frame (around a 2 m door, 3.2 m tall; the door itself sinks into the floor)
+    p = []
+    for sx in (-1, 1):
+        p += [box((0.3, H, 0.7), (sx * 1.15, H / 2, 0), STEEL_D, bevel=0.02), box((0.08, H - 0.4, 0.08), (sx * 1.04, H / 2, 0.36), STEEL_W),
+              cyl(0.06, 1.4, (sx * 1.2, 1.2, 0.38), STEEL, verts=8), cyl(0.035, 1.0, (sx * 1.2, 2.2, 0.38), GAUGE, verts=8)]
+        p += hazard_band(0.24, 2.4, (sx * 1.15, 1.25, 0.36), n=8)
+    p += [box((2.6, 0.4, 0.7), (0, H - 0.2, 0), STEEL_D, bevel=0.02)]
+    p += hazard_band(2.0, 0.22, (0, H - 0.2, 0.36), n=9)
+    out.append(join('KLD_frame', p))
+    # ---- lift pad (radius 1.6)
+    p = [cyl(1.68, 0.1, (0, 0.05, 0), STEEL_D, verts=40), cyl(1.48, 0.04, (0, 0.11, 0), STEEL_W, verts=40),
+         torus(1.25, 0.05, (0, 0.13, 0), HAZ, maj=40, mn=6), cyl(0.5, 0.03, (0, 0.13, 0), DARK2, verts=24)]
+    for k in range(20):
+        a = k / 20 * math.tau
+        p.append(cyl(0.04, 0.04, (math.sin(a) * 1.58, 0.11, math.cos(a) * 1.58), STEEL, verts=6, smooth=False))
+    for k in range(4):
+        a = k / 4 * math.tau + math.pi / 4
+        p.append(box((0.3, 0.35, 0.22), (math.sin(a) * 1.72, 0.17, math.cos(a) * 1.72), STEEL_D, bevel=0.02, r=rot3(0, a, 0)))
+        p.append(box((0.22, 0.04, 0.02), (math.sin(a) * 1.84, 0.26, math.cos(a) * 1.84), LED_A, r=rot3(0, a, 0)))
+    for k in range(8):
+        a = k / 8 * math.tau
+        p.append(box((0.06, 0.02, 0.6), (math.sin(a) * 0.85, 0.135, math.cos(a) * 0.85), DARK, r=rot3(0, a, 0)))
+    out.append(join('KLX_liftPad', p))
+    # ---- floor condenser unit (a 'box' prop, ~1.1 m)
+    p = [box((1.0, 0.85, 1.0), (0, 0.47, 0), STEEL_W, bevel=0.03)]
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            p.append(box((0.12, 0.06, 0.12), (sx * 0.42, 0.03, sz * 0.42), RUBBER))
+    p += [torus(0.36, 0.03, (0, 0.92, 0), STEEL_D, maj=24, mn=5), cyl(0.35, 0.02, (0, 0.9, 0), DARK, verts=24), cyl(0.07, 0.05, (0, 0.93, 0), STEEL, verts=8)]
+    for k in range(4):
+        a = k / 4 * math.tau
+        p.append(box((0.1, 0.015, 0.26), (math.sin(a) * 0.15, 0.925, math.cos(a) * 0.15), STEEL, r=rot3(0.3, a, 0)))
+    for j in range(6):
+        p.append(box((0.8, 0.03, 0.03), (0, 0.18 + j * 0.1, 0.51), DARK))
+    p += hazard_band(0.4, 0.08, (0.2, 0.8, 0.51), n=3)
+    out.append(join('KLX_condenser', p))
+    # ---- console with dials, switches and a keyboard (alternate console)
+    p = [box((1.7, 1.1, 1.2), (0, 0.55, 0), STEEL_W, bevel=0.04), box((1.6, 0.5, 0.6), (0, 1.3, -0.3), STEEL_D, bevel=0.03),
+         box((1.5, 0.08, 0.5), (0, 1.12, 0.32), STEEL_D, bevel=0.02, r=rot3(0.25, 0, 0))]
+    for gx in (-0.55, -0.2, 0.2, 0.55):
+        p += gauge((gx, 1.36, 0.01), r=0.11)
+    for k in range(10):
+        p.append(box((0.1, 0.03, 0.08), (-0.6 + k * 0.133, 1.17, 0.3), RUBBER, r=rot3(0.25, 0, 0)))
+    for k in range(6):
+        p.append(box((0.04, 0.08, 0.04), (-0.5 + k * 0.2, 1.17, 0.48), LED_A if k % 3 == 0 else STEEL, r=rot3(0.25, 0, 0)))
+    p += hazard_band(1.6, 0.1, (0, 0.95, 0.61), n=10)
+    p += [box((0.5, 0.6, 0.02), (-0.4, 0.45, 0.605), DARK2), box((0.5, 0.6, 0.02), (0.4, 0.45, 0.605), DARK2)]
+    out.append(join('KLX_consoleB', p))
+    return out
+
+
 # ============================================================ export
 def export(name, objs):
     bpy.ops.object.select_all(action='DESELECT')
@@ -728,7 +857,7 @@ export('kl_cast.glb', [o for g in cast.values() for o in g])
 if RENDER:
     render_groups(cast)
 bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete()
-props = make_props()
+props = make_props() + make_dressing()
 export('kl_props.glb', props)
 if RENDER:
     render_groups({o.name: [o] for o in props})
