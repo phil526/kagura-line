@@ -1,6 +1,7 @@
 // Rounds, sparks, gold hit stars, explosions and flashes, drawn as instanced glowing quads.
 import * as THREE from 'three';
 import { CelFx } from './celfx';
+import { OvaBoom } from './ovaboom';
 import { glow, orb } from './textures';
 
 /** A 4-point star, for the small gold hit stars. */
@@ -152,6 +153,8 @@ export class Fx {
   private boomK = 0;
   /** Inked flame clumps, shards and floor cracks (0.3.2). */
   cel: CelFx;
+  /** 0.8.1: NIGHT SORTIE's explosions (painted flipbook fireball, smoke column, dust ring, debris). */
+  ova: OvaBoom;
   private holes: THREE.InstancedMesh; private holeN = 0; time = 0;
   /** 0.8.0 (VFX idea 3): how wet the floor is at a point (0 dry .. 1 soaked); set by game.ts per zone. */
   wetAt: ((x: number, z: number) => number) | null = null;
@@ -172,6 +175,7 @@ export class Fx {
     this.flashLight = new THREE.PointLight(0xffd080, 0, 9, 2); scene.add(this.flashLight);
     this.boomLight = new THREE.PointLight(0xff8030, 0, 16, 2); scene.add(this.boomLight);
     this.cel = new CelFx(scene);
+    this.ova = new OvaBoom(scene, true);
     // enemy rounds get a dark ink rim drawn under the glow (normal blending, drawn first)
     this.inks = new QuadPool(scene, orb(), MAX, true, false); this.inks.mesh.renderOrder = 4;
     this.mflash = new QuadPool(scene, flashShape(), 64, true);
@@ -286,14 +290,9 @@ export class Fx {
   explode(x: number, z: number, size = 1) {
     flashes.push({ x, y: 1.6, z, col: 0xff9a40, i: 40 * size, d: 9 + 4 * size, life: 0.42, boom: true });
     this.boomLight.position.set(x, 2, z); this.boomK = Math.max(this.boomK, 0.8 * size);
-    // one short hot flash under the cels, then the drawn blast does the rest
-    // 0.7.0 (idea 3): layered: a white-hot core first, the inked fireball, then embers and a column of black smoke
-    this.list.push({ x, y: 1.2, z, vx: 0, vy: 0, vz: 0, life: 0.07, max: 0.07, size: 3.2 * size, col: new THREE.Color(0xfff6e0), kind: 'glow', rot: 0, grav: 0 });
-    this.list.push({ x, y: 1, z, vx: 0, vy: 0, vz: 0, life: 0.14, max: 0.14, size: 1.8 * size, col: new THREE.Color(0xffd080), kind: 'glow', rot: 0, grav: 0 });
-    this.cel.boom(x, z, size);
-    this.sparksAt(x, 1, z, Math.round(8 * size), 0xffe0a0, 10 * size);
-    for (let i = 0; i < Math.round(10 * size); i++) { const a = Math.random() * 6.28, sp = (1 + Math.random() * 3) * size; this.list.push({ x, y: 0.8 + Math.random(), z, vx: Math.cos(a) * sp, vy: 2 + Math.random() * 3, vz: Math.sin(a) * sp, life: 1.2 + Math.random(), max: 2.2, size: 0.07 + Math.random() * 0.06, col: new THREE.Color(Math.random() < 0.5 ? 0xff9a30 : 0xffd060), kind: 'spark', rot: 0, grav: -0.8 }); }
-    for (let i = 0; i < Math.round(4 + 3 * size); i++) this.list.push({ x: x + (Math.random() - 0.5) * size, y: 0.6 + i * 0.25, z: z + (Math.random() - 0.5) * size, vx: (Math.random() - 0.5) * 0.4, vy: 0.9 + Math.random() * 0.8, vz: (Math.random() - 0.5) * 0.4, life: 1.6 + Math.random() * 1.2, max: 2.8, size: (0.6 + Math.random() * 0.5) * Math.min(1.6, size), col: new THREE.Color(0x34363c), kind: 'smoke', rot: Math.random() * 3, grav: -0.15, wait: 0.12 + i * 0.07 });
+    // 0.8.1: the blast itself is NIGHT SORTIE's (ovaboom.ts)
+    this.ova.explode(x, z, size);
+    this.ring(x, z, 2.9 * size, 0xffc080, 0.4);
     // idea 4: a shockwave across the screen, heat shimmer over the spot, and loose bits shoved outward
     this.waves.push({ x, z, t: 0, life: 0.45 + 0.1 * size, size: 4 + 3 * size, shim: false });
     this.waves.push({ x, z, t: 0, life: 1.4, size: 1.6 + size, shim: true });
@@ -406,13 +405,13 @@ export class Fx {
       (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, b.life / 0.18);
       if (b.life <= 0) { this.scene.remove(b.line); b.line.geometry.dispose(); (b.line.material as THREE.Material).dispose(); this.bolts.splice(i, 1); }
     }
-    this.cel.update(dt);
+    this.cel.update(dt); this.ova.update(dt);
     this.flashK = Math.max(0, this.flashK - dt * 18); this.flashLight.intensity = this.flashK * 14;
     this.boomK = Math.max(0, this.boomK - dt * 3); this.boomLight.intensity = this.boomK * 30;
   }
 
   clear() {
-    this.list.length = 0; this.cel.clear(); this.waves.length = 0; this.holeN = 0; this.holes.count = 0;
+    this.list.length = 0; this.cel.clear(); this.ova.clear(); this.waves.length = 0; this.holeN = 0; this.holes.count = 0;
     for (const sh of this.shells) sh.m.visible = false;
     for (const c of this.chunks) { this.scene.remove(c.m); c.m.geometry.dispose(); }
     this.chunks.length = 0;

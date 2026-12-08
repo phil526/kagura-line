@@ -16,7 +16,7 @@ import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -35,6 +35,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 setAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
 const post = new Post(renderer);
+const _dbs = new THREE.Vector2();
 const title = new TitleScreen(renderer);
 document.documentElement.style.setProperty('--head', `url(${heroImg})`);
 const camera = new THREE.PerspectiveCamera(36, 16 / 9, 1, 120);
@@ -248,6 +249,7 @@ function frame(now: number) {
     camera.updateMatrixWorld();
     stage.update(camera, p.x, p.z, game.alarm, true);
     post.focus(stage.center.x, stage.center.y);
+    { const db = renderer.getDrawingBufferSize(_dbs); game.fx.ova.setScale((db.y * 0.5) / Math.tan((camera.fov * Math.PI) / 360)); game.fx.ova.setLinear(post.enabled); }
     // 0.8.0 (VFX idea 9): colour split on hits, smear along a roll, a small zoom on kills
     {
       const rk = p.roll > 0 ? p.roll / 0.36 : 0;
