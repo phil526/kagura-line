@@ -128,11 +128,11 @@ export class Fx {
   }
 
   /** Draw this frame's rounds and particles. */
-  draw(dt: number, cam: THREE.Camera, foeRounds: { x: number; z: number; r: number; col: number }[], myRounds: { x: number; z: number; vx: number; vz: number; col: number; big: boolean }[], spawns: { x: number; z: number; k: number; col: number }[]) {
+  draw(dt: number, cam: THREE.Camera, foeRounds: { x: number; z: number; r: number; col: number }[], myRounds: { x: number; z: number; vx: number; vz: number; col: number; big: boolean; y?: number }[], spawns: { x: number; z: number; k: number; col: number }[]) {
     this.camQ.copy(cam.quaternion);
     this.orbs.begin(); this.orbCores.begin(); this.tracers.begin(); this.sparks.begin(); this.stars.begin(); this.smoke.begin(); this.flatGlow.begin();
     for (const b of foeRounds) { this.orbs.add(b.x, 1.0, b.z, b.r * 4.2, b.r * 4.2, 0, b.col, 0.9); this.orbCores.add(b.x, 1.01, b.z, b.r * 2.1, b.r * 2.1, 0, 0xffffff, 0.95); this.flatGlow.add(b.x, 0.05, b.z, 2.2, 2.2, 0, b.col, 0.22); }
-    for (const b of myRounds) { const a = Math.atan2(b.vx, b.vz); this.tracers.add(b.x, 1.15, b.z, b.big ? 0.5 : 0.32, b.big ? 1.8 : 1.4, a, b.col, 1.2); this.flatGlow.add(b.x, 0.05, b.z, 1.6, 2.6, a, b.col, 0.2); }
+    for (const b of myRounds) { const a = Math.atan2(b.vx, b.vz); this.tracers.add(b.x, b.y ?? 1.15, b.z, b.big ? 0.5 : 0.32, b.big ? 1.8 : 1.4, a, b.col, 1.2); this.flatGlow.add(b.x, 0.05, b.z, 1.6, 2.6, a, b.col, 0.2); }
     for (const s of spawns) this.flatGlow.add(s.x, 0.1, s.z, 2.6 + s.k * 1.5, 2.6 + s.k * 1.5, s.k * 4, s.col, 0.5 + 0.5 * Math.sin(s.k * 30));
     for (let i = this.list.length - 1; i >= 0; i--) {
       const p = this.list[i];

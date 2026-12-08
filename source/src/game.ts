@@ -32,7 +32,7 @@ export interface Foe {
   dead: boolean; deathT: number; champion: boolean; burst: number; aim: number; phase: number; shadow: THREE.Mesh;
   enter: number; tell: number; smokeT: number; broke: boolean; aura?: THREE.Mesh; open: number;
 }
-interface Round { x: number; z: number; vx: number; vz: number; r: number; dmg: number; life: number; col: number; pierce: number; big: boolean; hit?: Set<Foe>; accel?: number; turn?: number; bounce?: number; arc?: boolean; home?: boolean }
+interface Round { x: number; z: number; vx: number; vz: number; r: number; dmg: number; life: number; col: number; pierce: number; big: boolean; hit?: Set<Foe>; accel?: number; turn?: number; bounce?: number; arc?: boolean; home?: boolean; y?: number }
 interface Pickup { x: number; z: number; kind: PowerKind; t: number; obj: THREE.Object3D }
 interface Spawn { x: number; z: number; type: FoeType; t: number; champion: boolean }
 
@@ -236,7 +236,7 @@ export class Game {
     for (const a of angs) {
       const yaw = p.aimYaw + a, s = 36;
       const pw = p.power;
-      this.myRounds.push({ x: m.x, z: m.z, vx: Math.sin(yaw) * s, vz: Math.cos(yaw) * s, r: 0.18, dmg: pw === 'pierce' ? 14 : 10, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
+      this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s, vz: Math.cos(yaw) * s, r: 0.18, dmg: pw === 'pierce' ? 14 : 10, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
         col: pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xffe070, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
         bounce: pw === 'ricochet' ? 2 : 0, arc: pw === 'arc', home: pw === 'homing' });
     }
@@ -285,7 +285,7 @@ export class Game {
         for (const f of this.foes) { if (f.dead || f.enter > 0) continue; const d = Math.hypot(f.x - o.x, f.z - o.z); if (d < bd) { bd = d; best = f; } }
         if (best) {
           const l = bd || 1, s = 30;
-          this.myRounds.push({ x: o.x, z: o.z, vx: ((best.x - o.x) / l) * s, vz: ((best.z - o.z) / l) * s, r: 0.15, dmg: 6, life: 0.6, col: 0x60fff0, pierce: 0, big: false });
+          this.myRounds.push({ x: o.x, z: o.z, y: o.y, vx: ((best.x - o.x) / l) * s, vz: ((best.z - o.z) / l) * s, r: 0.15, dmg: 6, life: 0.6, col: 0x60fff0, pierce: 0, big: false });
           audio.play('shot', 0.35, 1.5); this.droneCd = 0.3;
         } else this.droneCd = 0.15;
       }
