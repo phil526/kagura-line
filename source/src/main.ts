@@ -15,7 +15,7 @@ import { skinButtons } from './buttons';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -240,13 +240,16 @@ function frame(now: number) {
     camera.lookAt(camTarget.x, 0, camTarget.z - 0.5);
     const co = (window as any).__camOverride; if (co) { camera.position.set(co[0], co[1], co[2]); camera.lookAt(co[3], co[4], co[5]); }
     post.hurt = Math.max(0, post.hurt - dt * 2.5);
+    // a resize clears the canvas, so do it right before drawing, never after (it flashed a black frame)
+    if (needResize) { needResize = false; resize(); }
     post.render(game.scene, camera, now / 1000);
     if (screen === 'play' || screen === 'lift') hud.update(dt, game);
   }
   // keep frame rate up on slow machines
-  if (fpsAvg < 40 && pixelScale > 0.6) { lowFor += dt; if (lowFor > 3) { pixelScale -= 0.15; lowFor = 0; resize(); } } else lowFor = 0;
+  if (fpsAvg < 40 && pixelScale > 0.6) { lowFor += dt; if (lowFor > 3) { pixelScale -= 0.15; lowFor = 0; needResize = true; } } else lowFor = 0;
 }
 const camTarget = new THREE.Vector3();
+let needResize = false;
 
 
 // ------------------------------------------------------------------ start

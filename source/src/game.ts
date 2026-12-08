@@ -923,7 +923,7 @@ export class Game {
     pr.dead = true;
     for (const k of pr.cells) { this.level.cell[k] = C.FLOOR; this.level.propAt[k] = -1; }
     const v = this.view.props.find(q => q.prop === pr);
-    if (v) { const mesh = v.obj.children[0] as THREE.Mesh; const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material; for (let i = 0; i < 6; i++) this.fx.chunk(pr.x, 0.6, pr.z, mat, 0.3); }
+    if (v) { const mesh = v.obj.children[0] as THREE.Mesh; const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material; for (let i = 0; i < 6; i++) this.fx.chunk(pr.x, 0.6, pr.z, mat, 0.3); this.fx.cel.shardsAt(pr.x, 0.7, pr.z, 6, 0.8, 0.7); }
     this.view.removeProp(pr);
     this.amb2.mark(3, pr.x, pr.z, 1.8); this.amb2.mark(1, pr.x, pr.z, 2.2);
     audio.play('pop', 0.8, 0.8);
