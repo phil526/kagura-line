@@ -16,7 +16,7 @@ import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -114,7 +114,7 @@ function vol() { audio.setVol(save.sfx / 10, save.mus / 10); store(); }
 function applyQuality() { post.enabled = save.quality === 'high'; renderer.shadowMap.enabled = save.quality === 'high'; resize(); }
 
 function showTitle() {
-  screen = 'title';
+  screen = 'title'; audio.drumsOn(false); audio.hush(); audio.mood(0, 0);
   hud.show(false); document.body.classList.remove('playing');
   $('title').classList.add('on');
   title.showMenu();
@@ -248,6 +248,15 @@ function frame(now: number) {
     camera.updateMatrixWorld();
     stage.update(camera, p.x, p.z, game.alarm, true);
     post.focus(stage.center.x, stage.center.y);
+    // 0.8.0 (VFX idea 9): colour split on hits, smear along a roll, a small zoom on kills
+    {
+      const rk = p.roll > 0 ? p.roll / 0.36 : 0;
+      let sx = 0, sy = 0;
+      if (rk > 0) { const a = new THREE.Vector3(p.x, 1, p.z).project(camera), b = new THREE.Vector3(p.x + p.rx, 1, p.z + p.rz).project(camera); sx = b.x - a.x; sy = b.y - a.y; const l = Math.hypot(sx, sy) || 1; sx /= l; sy /= l; }
+      post.feedback(game.split, sx, sy, rk * rk);
+      const fov = (innerWidth / innerHeight < 1 ? 52 : 36) * (1 - 0.045 * game.zoomK * game.zoomK);
+      if (Math.abs(camera.fov - fov) > 0.001) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    }
     // 0.7.0 (VFX idea 4): the newest blasts' shockwaves and shimmer, projected to the screen for the post pass
     {
       const wv: number[][] = [], sm: number[][] = [], v = new THREE.Vector3(), e = new THREE.Vector3();

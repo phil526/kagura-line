@@ -11,6 +11,7 @@ uniform float uTime, uGrain, uHurt, uSat;
 uniform vec3 uLift, uGain;
 uniform vec2 uRes, uFocus;
 uniform vec4 uWave[4]; uniform vec4 uShim[4];
+uniform float uSplit; uniform vec3 uSmear;
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main(){
   vec2 uv = vUv;
@@ -26,10 +27,19 @@ void main(){
   float r2 = dot(d, d);
   // a slight lens fringe at the edges
   vec2 off = d * r2 * 0.012;
+  // 0.8.0 (VFX idea 9): a hit splits the colour for a moment
+  off += d * uSplit * 0.018 + vec2(uSplit * 0.004, 0.0);
   vec3 c;
   c.r = texture2D(tScene, uv + off).r;
   c.g = texture2D(tScene, uv).g;
   c.b = texture2D(tScene, uv - off).b;
+  // ... and a roll smears the frame along the way he dives (strongest away from the middle)
+  if (uSmear.z > 0.01) {
+    vec2 sd = uSmear.xy * uSmear.z * 0.012 * (0.35 + smoothstep(0.0, 0.25, r2) * 1.4);
+    vec3 acc = c;
+    for (int i = 1; i <= 5; i++) acc += texture2D(tScene, uv - sd * float(i)).rgb;
+    c = acc / 6.0;
+  }
   // 0.5.2 (idea 9): depth of field: sharp round the courier, softening towards the edges of the frame
   {
     float dd = length((uv - uFocus) * vec2(uRes.x / uRes.y, 1.0));
@@ -98,7 +108,7 @@ export class Post {
     this.target.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VS, fragmentShader: FS, depthTest: false, depthWrite: false,
-      uniforms: { tScene: { value: this.target.texture }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uHurt: { value: 0 }, uSat: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) }, uFocus: { value: new THREE.Vector2(0.5, 0.5) }, uWave: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uShim: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) } },
+      uniforms: { tScene: { value: this.target.texture }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uHurt: { value: 0 }, uSat: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) }, uFocus: { value: new THREE.Vector2(0.5, 0.5) }, uWave: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uSplit: { value: 0 }, uSmear: { value: new THREE.Vector3() }, uShim: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) } },
     });
     const opt = { type: THREE.HalfFloatType, depthBuffer: false } as const;
     this.bA = new THREE.WebGLRenderTarget(4, 4, opt);
@@ -125,6 +135,8 @@ export class Post {
     const W = this.mat.uniforms.uWave.value as THREE.Vector4[], S = this.mat.uniforms.uShim.value as THREE.Vector4[];
     for (let i = 0; i < 4; i++) { const w = waves[i], h = shims[i]; if (w) W[i].set(w[0], w[1], w[2], w[3]); else W[i].set(0, 0, 0, 0); if (h) S[i].set(h[0], h[1], h[2], h[3]); else S[i].set(0, 0, 0, 0); }
   }
+  /** 0.8.0 (VFX idea 9): colour split 0..1 and a smear (screen direction, strength 0..1). */
+  feedback(split: number, sx: number, sy: number, smear: number) { this.mat.uniforms.uSplit.value = split; this.mat.uniforms.uSmear.value.set(sx, sy, smear); }
   focus(u: number, v: number) { this.mat.uniforms.uFocus.value.set(u, v); }
   grade(lift: number[], gain: number[], sat: number) { this.mat.uniforms.uLift.value.set(lift[0], lift[1], lift[2]); this.mat.uniforms.uGain.value.set(gain[0], gain[1], gain[2]); this.mat.uniforms.uSat.value = sat; }
   render(scene: THREE.Scene, camera: THREE.Camera, t: number) {

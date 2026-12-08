@@ -2,7 +2,7 @@
 // for music). Effects are shaped into one-shots by tools/audio/shape.py and inlined; music streams from music/*.mp3 next
 // to index.html through two <audio> elements, crossfaded at the loop. The old synth effects and step-sequencer score stay
 // as the fallback (a file that fails to load or decode), and the PALAX menu tick and three-bell chime stay synth.
-import { type Buf, SR, amp, decay, drive, fade, filt, fm, grains, mix, noise, norm, osc, pluck, rng, slide, clang, comb } from './palaxdsp';
+import { type Buf, SR, amp, decay, drive, fade, filt, fm, grains, mix, noise, norm, osc, pluck, rng, slide, clang, comb, hump } from './palaxdsp';
 import { CHIME_LEVEL, menuChime, menuTick } from './chimes';
 
 const done = (x: Buf, peak = 0.9) => fade(norm(filt(x, 'hp', 30), peak), 0.001, 0.02);
@@ -41,6 +41,43 @@ function makeSfx(): Record<string, Buf> {
   };
 }
 
+/** The 0.8.0 sounds, built a moment after the first tap so that tap does not stall. */
+function makeSfx2(): Record<string, Buf> {
+  const r = rng(808);
+  return {
+    // 0.8.0 sound pass (all synthesised in code, no credits)
+    // 1: the mechanical half of a shot: bolt clack + a low body thump under the recorded crack
+    clack: done(mix([amp(clang(0.09, 2300, [1, 1.9, 3.3], 0.012, r), decay(0.015)), 0.6], [amp(filt(noise(0.06, r), 'bp', 4200, 2), decay(0.008)), 0.5], [amp(osc(0.07, slide(180, 70, 0.02)), decay(0.025)), 0.7]), 0.6),
+    // 2: new mechanics
+    hiss: done(amp(filt(noise(1.2, r, 'pink'), 'hp', slide(5000, 1800, 0.5)), (t: number) => Math.min(1, t * 25) * Math.exp(-t / 0.5)), 0.6),
+    cool: done(mix([amp(osc(0.6, 1568, 'tri'), pluck(0.002, 0.2)), 0.6], [amp(osc(0.6, 2349, 'sin'), (t: number) => (t > 0.06 ? Math.exp(-(t - 0.06) / 0.25) : 0)), 0.5], [amp(filt(noise(0.4, r), 'hp', 6000), decay(0.08)), 0.15]), 0.55),
+    whoosh: done(amp(filt(noise(0.55, r, 'pink'), 'bp', (t: number) => 300 + 3800 * Math.sin(Math.min(1, t / 0.5) * Math.PI), 1.4), hump(0.55, 1.4)), 0.65),
+    thud: done(drive(mix([amp(osc(0.45, slide(120, 38, 0.08)), pluck(0.002, 0.16)), 1], [amp(filt(noise(0.2, r, 'brown'), 'lp', 700), decay(0.05)), 0.8], [amp(clang(0.3, 210, [1, 2.4], 0.05, r), decay(0.04)), 0.25]), 1.7), 0.9),
+    // 3: impacts by material
+    hitMetal: done(comb(mix([amp(clang(0.3, 1150, [1, 2.76, 5.4, 8.9], 0.07, r), decay(0.08)), 0.7], [amp(filt(noise(0.04, r), 'hp', 3000), decay(0.006)), 0.5]), 0.0023, 0.35), 0.5),
+    hitStone: done(mix([amp(filt(noise(0.18, r, 'brown'), 'lp', 1400), decay(0.03)), 1], [grains(0.25, 9, r, { from: 0.02, f0: 1800, f1: 5000, fall: 4 }), 0.5], [amp(osc(0.08, slide(160, 80, 0.02)), decay(0.02)), 0.4]), 0.5),
+    hitGlass: done(mix([amp(clang(0.5, 2600, [1, 1.53, 2.38, 3.6], 0.09, r), decay(0.12)), 0.5], [grains(0.5, 22, r, { from: 0.01, f0: 4000, f1: 11000, fall: 3 }), 0.7]), 0.5),
+    hitWood: done(mix([amp(filt(noise(0.12, r), 'bp', 900, 3), decay(0.025)), 1], [amp(osc(0.12, slide(320, 210, 0.02), 'tri'), decay(0.03)), 0.6], [grains(0.18, 5, r, { from: 0.02, f0: 1200, f1: 3000 }), 0.3]), 0.5),
+    // 4: enemy movement
+    servo: done(amp(mix([osc(0.28, (t: number) => 520 + 380 * Math.sin(Math.min(1, t / 0.28) * Math.PI), 'saw'), 0.3], [filt(noise(0.28, r), 'bp', 1800, 3), 0.4]), hump(0.28, 0.7)), 0.3),
+    hydra: done(mix([amp(filt(noise(0.5, r, 'pink'), 'bp', slide(2400, 700, 0.25), 1.2), hump(0.5, 0.8)), 0.7], [amp(osc(0.5, slide(70, 45, 0.3), 'saw'), hump(0.5, 1)), 0.4]), 0.5),
+    rotor: done(amp(filt(noise(0.45, r, 'pink'), 'bp', 260, 1.6), (t: number) => (0.35 + 0.65 * Math.max(0, Math.sin(t * 2 * Math.PI * 22))) * hump(0.45, 0.4)(t)), 0.5),
+    // 7: explosion tails
+    debris: done(mix([grains(1.6, 46, r, { from: 0.05, f0: 1400, f1: 7000, fall: 2.5 }), 0.8], [amp(filt(noise(1.6, r, 'brown'), 'lp', 300), (t: number) => Math.min(1, t * 4) * Math.exp(-t / 0.6)), 0.5]), 0.6),
+    rumble: done(amp(filt(noise(2.6, r, 'brown'), 'lp', slide(400, 60, 1.2)), (t: number) => Math.min(1, t * 6) * Math.exp(-t / 0.9)), 0.8),
+    ear: done(amp(osc(2.2, 3720, 'sin'), (t: number) => Math.min(1, t * 8) * Math.exp(-t / 0.7)), 0.25),
+    // 8: footsteps by surface
+    stepWet: done(mix([amp(filt(noise(0.16, r), 'bp', slide(2600, 1200, 0.05), 1.4), pluck(0.004, 0.03)), 1], [grains(0.16, 6, r, { from: 0.01, f0: 2500, f1: 6000 }), 0.5]), 0.4),
+    stepMetal: done(mix([amp(clang(0.18, 340, [1, 2.4, 4.6], 0.04, r), decay(0.04)), 0.5], [amp(filt(noise(0.06, r, 'brown'), 'lp', 900), decay(0.015)), 0.7]), 0.4),
+    // 9: low health
+    heart: done(mix([amp(osc(0.5, slide(70, 42, 0.05)), (t: number) => Math.exp(-t / 0.07) * (t < 0.2 ? 1 : 0)), 1], [amp(osc(0.5, slide(62, 38, 0.05)), (t: number) => (t > 0.2 ? Math.exp(-(t - 0.2) / 0.08) * 0.7 : 0)), 1]), 0.9),
+    breath: done(amp(filt(noise(0.9, r, 'pink'), 'bp', (t: number) => 700 + 500 * Math.sin(t * 3.4), 1.1), (t: number) => hump(0.38, 1.2)(t) * 0.8 + hump(0.5, 1.4)(t - 0.4)), 0.45),
+    // 10: music stings (sit on the music bus)
+    waveSting: done(mix([amp(osc(1.1, 220, 'saw'), pluck(0.004, 0.4)), 0.4], [amp(osc(1.1, 277.2, 'saw'), pluck(0.004, 0.4)), 0.35], [amp(osc(1.1, 329.6, 'sq'), pluck(0.004, 0.35)), 0.2], [amp(osc(1.1, 440, 'saw'), (t: number) => (t > 0.12 ? Math.exp(-(t - 0.12) / 0.45) : 0)), 0.35], [amp(filt(noise(0.4, r), 'hp', 6000), decay(0.06)), 0.2]), 0.8),
+    arrive: done(drive(mix([amp(osc(2.6, 55, 'saw'), pluck(0.01, 1.4)), 0.7], [amp(osc(2.6, 58.3, 'saw'), pluck(0.01, 1.4)), 0.6], [amp(osc(2.6, 82.4, 'sq'), pluck(0.3, 1.2)), 0.3], [amp(osc(2.6, slide(120, 40, 0.2)), pluck(0.002, 0.5)), 1], [amp(filt(noise(2.6, r), 'bp', slide(400, 3000, 1.5), 1.2), pluck(0.6, 0.8)), 0.25]), 1.5), 0.9),
+  };
+}
+
 // recorded effects: name -> data URL; shot1..shot4 are variants of 'shot'
 const REC = import.meta.glob('../../assets/sfx/*.mp3', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
 function b64ToBuf(url: string): ArrayBuffer {
@@ -53,9 +90,36 @@ const TRACKS = ['title', 'docks', 'transit', 'servers', 'boss', 'end'];
 const VOL: Record<string, number> = { shot: 0.22, shotBig: 0.3, foeShot: 0.22, foeRing: 0.3, hit: 0.2, clank: 0.25, boom: 0.7, pop: 0.45, roll: 0.3, hurt: 0.55, pulse: 0.6, surge: 0.75, zap: 0.35, pickup: 0.45, door: 0.4, alarm: 0.35, lift: 0.5, bite: 0.4, charge: 0.35, spawn: 0.18, tick: CHIME_LEVEL.tick, chime: CHIME_LEVEL.chime, static: 0.3, thunder: 0.8, slam: 0.85, sting: 0.7, bike: 0.55, tape: 0.3,
   // new with the recorded set (0.3.0)
   rail: 0.6, drone: 0.4, shieldBreak: 0.5, shieldOn: 0.4, slip: 0.5, echo: 0.5, overclock: 0.45, step: 0.12, skid: 0.3, skitter: 0.2,
-  stomp: 0.45, gull: 0.25, turret: 0.25, shells: 0.18, twirl: 0.35, reprint: 0.6, clear: 0.4 };
+  stomp: 0.45, gull: 0.25, turret: 0.25, shells: 0.18, twirl: 0.35, reprint: 0.6, clear: 0.4,
+  // 0.8.0
+  clack: 0.16, hiss: 0.35, cool: 0.4, whoosh: 0.45, thud: 0.75, hitMetal: 0.22, hitStone: 0.25, hitGlass: 0.3, hitWood: 0.28,
+  servo: 0.14, hydra: 0.3, rotor: 0.16, debris: 0.4, rumble: 0.55, ear: 0.09, stepWet: 0.14, stepMetal: 0.12, heart: 0.55, breath: 0.22,
+  waveSting: 0.5, arrive: 0.75 };
+/** 1: how much of each sound goes into the zone's room (echo on the docks, tiles in transit, dead air in the stacks). */
+const VERB: Record<string, number> = { shot: 0.45, shotBig: 0.55, rail: 0.6, boom: 0.7, rumble: 0.5, foeShot: 0.3, foeRing: 0.35, slam: 0.6, thud: 0.4, door: 0.5, alarm: 0.5, pulse: 0.5, surge: 0.5,
+  hitMetal: 0.3, hitStone: 0.25, hitGlass: 0.3, hitWood: 0.25, clank: 0.3, stomp: 0.4, hydra: 0.3, tick: 0, chime: 0, waveSting: 0, arrive: 0, ear: 0, heart: 0, breath: 0 };
+/** Sounds that are part of the score: they skip the slow-motion pitch drop and the room. */
+const MUSICAL = new Set(['waveSting', 'arrive', 'sting', 'tick', 'chime', 'clear']);
+export interface PlayOpts { lp?: number; verb?: number; delay?: number }
 /** Recorded takes sit a little hotter than the synth ones: scale them so the mix holds. */
 const REC_TRIM: Record<string, number> = { shot: 0.75, hit: 0.8, foeShot: 0.8, boom: 0.9, thunder: 1, sting: 0.9 };
+
+/** 1: a small room made of decaying noise, one per zone. */
+function roomIR(ctx: AudioContext, key: string): AudioBuffer {
+  const R: Record<string, { len: number; tau: number; lp: number; taps: number[] }> = {
+    docks: { len: 2.6, tau: 0.55, lp: 0.25, taps: [0.19, 0.41, 0.66] }, // open quay, slap-back off the containers
+    transit: { len: 1.6, tau: 0.42, lp: 0.6, taps: [0.03, 0.055] }, // hard tiles, bright and close
+    servers: { len: 0.55, tau: 0.12, lp: 0.12, taps: [] }, // racks soak it up
+    crown: { len: 3.4, tau: 0.9, lp: 0.3, taps: [0.3] },
+  };
+  const c = R[key] ?? R.docks, sr = ctx.sampleRate, n = Math.floor(c.len * sr), b = ctx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch); let y = 0;
+    for (let i = 0; i < n; i++) { const t = i / sr; y += c.lp * ((Math.random() * 2 - 1) - y); d[i] = y * Math.exp(-t / c.tau) * Math.min(1, t * 200); }
+    for (const tap of c.taps) { const at = Math.floor((tap + ch * 0.013) * sr); for (let k = 0; k < sr * 0.03 && at + k < n; k++) d[at + k] += (Math.random() * 2 - 1) * 0.5 * Math.exp(-k / (sr * 0.008)) * Math.exp(-tap / c.tau); }
+  }
+  return b;
+}
 
 export class Audio {
   ctx: AudioContext | null = null;
@@ -66,8 +130,17 @@ export class Audio {
   private music: Music | null = null;
   private rec: Record<string, AudioBuffer[]> = {};
   private files: FileMusic | null = null;
-  private amb: { src: AudioBufferSourceNode; g: GainNode; name: string } | null = null;
+  private amb: { src: AudioBufferSourceNode; g: GainNode; name: string; vol: number } | null = null;
   private wantAmb: string | null = null;
+  // 0.8.0 mix: sfx -> fxLP (slow-mo / ear-ring muffle) -> out; music -> musLP (low health / slow-mo) -> musDip -> out
+  private fxLP!: BiquadFilterNode; private musLP!: BiquadFilterNode; private musDip!: GainNode;
+  private room!: ConvolverNode; private roomIn!: GainNode; private rooms: Record<string, AudioBuffer> = {}; zone = '';
+  private loops: Record<string, { src: AudioScheduledSourceNode; f: BiquadFilterNode; g: GainNode; p: StereoPannerNode | null; o?: OscillatorNode; lfo?: OscillatorNode }> = {};
+  private noiseBuf: AudioBuffer | null = null;
+  /** 5: the game tells us where a world point is on screen: [pan -1..1, how far off screen 0..1]. */
+  locate: ((x: number, z: number) => [number, number]) | null = null;
+  private slowK = 0; private dangerK = 0; private earT = 0;
+  private drums = { on: false, bpm: 120, step: 0, next: 0, lvl: 0, gain: null as GainNode | null };
 
   /** Must run inside a user gesture the first time. */
   unlock() {
@@ -75,13 +148,23 @@ export class Audio {
       const AC = window.AudioContext || (window as any).webkitAudioContext;
       if (!AC) return;
       this.ctx = new AC();
-      this.sfxGain = this.ctx.createGain(); this.sfxGain.connect(this.ctx.destination);
-      this.musGain = this.ctx.createGain(); this.musGain.connect(this.ctx.destination);
+      const c = this.ctx;
+      this.fxLP = c.createBiquadFilter(); this.fxLP.type = 'lowpass'; this.fxLP.frequency.value = 20000; this.fxLP.connect(c.destination);
+      this.musDip = c.createGain(); this.musDip.connect(c.destination);
+      this.musLP = c.createBiquadFilter(); this.musLP.type = 'lowpass'; this.musLP.frequency.value = 20000; this.musLP.connect(this.musDip);
+      this.sfxGain = c.createGain(); this.sfxGain.connect(this.fxLP);
+      this.musGain = c.createGain(); this.musGain.connect(this.musLP);
+      this.room = c.createConvolver(); this.roomIn = c.createGain(); this.roomIn.gain.value = 1;
+      const roomOut = c.createGain(); roomOut.gain.value = 0.5; this.roomIn.connect(this.room); this.room.connect(roomOut); roomOut.connect(this.sfxGain);
+      this.setZone(this.zone || 'docks');
+      const nb = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), nd = nb.getChannelData(0); let pk = 0; for (let i = 0; i < nd.length; i++) { pk = 0.97 * pk + 0.03 * (Math.random() * 2 - 1); nd[i] = pk * 6; } this.noiseBuf = nb;
+      this.drums.gain = c.createGain(); this.drums.gain.gain.value = 0; this.drums.gain.connect(this.musGain);
       this.setVol(this.sfxVol, this.musVol);
       const raw = makeSfx();
-      for (const [k, b] of Object.entries(raw)) { const ab = this.ctx.createBuffer(1, b.length, SR); ab.copyToChannel(b as Float32Array<ArrayBuffer>, 0); this.bufs[k] = ab; }
-      this.music = new Music(this.ctx, this.musGain);
-      this.files = new FileMusic(this.ctx, this.musGain, name => this.music?.play(name as SongName));
+      for (const [k, b] of Object.entries(raw)) { const ab = c.createBuffer(1, b.length, SR); ab.copyToChannel(b as Float32Array<ArrayBuffer>, 0); this.bufs[k] = ab; }
+      setTimeout(() => { for (const [k, b] of Object.entries(makeSfx2())) { const ab = c.createBuffer(1, b.length, SR); ab.copyToChannel(b as Float32Array<ArrayBuffer>, 0); this.bufs[k] = ab; } }, 60);
+      this.music = new Music(c, this.musGain);
+      this.files = new FileMusic(c, this.musGain, name => this.music?.play(name as SongName));
       this.loadRec();
     }
     this.files?.prime();
@@ -96,6 +179,12 @@ export class Audio {
       try { const p = ctx.decodeAudioData(data, done, () => {}); if (p && (p as Promise<AudioBuffer>).catch) (p as Promise<AudioBuffer>).catch(() => {}); } catch { /* keep the synth one */ }
     }
   }
+  /** 1: switch the room the sounds ring in. */
+  setZone(key: string) {
+    this.zone = key; if (!this.ctx) return;
+    const b = (this.rooms[key] ||= roomIR(this.ctx, key));
+    if (this.room.buffer !== b) this.room.buffer = b;
+  }
   /** A looping bed (rain on the docks); null stops it. */
   ambience(name: string | null, vol = 0.35) {
     this.wantAmb = name;
@@ -106,26 +195,111 @@ export class Audio {
     const src = this.ctx.createBufferSource(); src.buffer = b; src.loop = true;
     const g = this.ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.6);
     src.connect(g); g.connect(this.sfxGain); src.start();
-    this.amb = { src, g, name };
+    this.amb = { src, g, name, vol };
   }
   setVol(s: number, m: number) { this.sfxVol = s; this.musVol = m; if (this.ctx) { this.sfxGain.gain.value = s; this.musGain.gain.value = m * 0.5; } }
-  play(name: string, vol = 1, rate = 1, pan = 0) {
+  play(name: string, vol = 1, rate = 1, pan = 0, o: PlayOpts = {}) {
     const recs = this.rec[name];
     if (!this.ctx || (!this.bufs[name] && !recs)) return;
-    const now = this.ctx.currentTime;
-    if (this.last[name] && now - this.last[name] < 0.03) return; // no machine-gun stacking
+    const c = this.ctx, now = c.currentTime + (o.delay ?? 0);
+    if (this.last[name] && Math.abs(now - this.last[name]) < 0.03) return; // no machine-gun stacking
     this.last[name] = now;
-    const s = this.ctx.createBufferSource(); s.buffer = recs ? recs[Math.floor(Math.random() * recs.length)] : this.bufs[name]; s.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
-    const g = this.ctx.createGain(); g.gain.value = (VOL[name] ?? 0.4) * vol * (recs ? REC_TRIM[name] ?? 1 : 1);
+    const musical = MUSICAL.has(name);
+    const s = c.createBufferSource(); s.buffer = recs ? recs[Math.floor(Math.random() * recs.length)] : this.bufs[name];
+    // 6: everything drops in pitch while time is slowed
+    s.playbackRate.value = rate * (0.97 + Math.random() * 0.06) * (musical ? 1 : 1 - 0.28 * this.slowK);
+    const g = c.createGain(); g.gain.value = (VOL[name] ?? 0.4) * vol * (recs ? REC_TRIM[name] ?? 1 : 1);
+    let head: AudioNode = s;
+    if (o.lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.lp; s.connect(f); head = f; }
+    head.connect(g);
     let node: AudioNode = g;
-    if (pan && this.ctx.createStereoPanner) { const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); g.connect(p); node = p; }
-    s.connect(g); node.connect(this.sfxGain); s.start();
+    if (pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); g.connect(p); node = p; }
+    node.connect(musical ? this.musGain : this.sfxGain);
+    const send = musical ? 0 : o.verb ?? VERB[name] ?? 0.15;
+    if (send > 0) { const sg = c.createGain(); sg.gain.value = send; node.connect(sg); sg.connect(this.roomIn); }
+    s.start(now);
+  }
+  /** 5: a sound at a point in the world: panned by where it is on screen, quieter and muffled when it is off screen. */
+  at(name: string, x: number, z: number, vol = 1, rate = 1) {
+    if (!this.locate) { this.play(name, vol, rate); return; }
+    const [pan, off] = this.locate(x, z);
+    if (off >= 1) return;
+    this.play(name, vol * (1 - 0.65 * off), rate, pan * 0.8, off > 0.02 ? { lp: 4200 - 3500 * off, verb: (VERB[name] ?? 0.15) + 0.25 * off } : {});
+  }
+  /** A held sound driven every frame (heat whine, gull rotors). level 0 lets it fade out. */
+  tone(name: 'whine' | 'rotor' | 'drone', level: number, freq: number, pan = 0) {
+    if (!this.ctx || !this.noiseBuf) return;
+    const c = this.ctx, t = c.currentTime;
+    let L = this.loops[name];
+    if (!L) {
+      if (level <= 0.001) return;
+      const f = c.createBiquadFilter(), g = c.createGain(); g.gain.value = 0;
+      const p = c.createStereoPanner ? c.createStereoPanner() : null;
+      let src: AudioScheduledSourceNode; let o: OscillatorNode | undefined; let lfo: OscillatorNode | undefined;
+      if (name === 'whine') { o = c.createOscillator(); o.type = 'sawtooth'; src = o; f.type = 'bandpass'; f.Q.value = 6; }
+      else { const b = c.createBufferSource(); b.buffer = this.noiseBuf; b.loop = true; src = b; f.type = 'bandpass'; f.Q.value = name === 'rotor' ? 1.4 : 3; }
+      src.connect(f);
+      if (name === 'rotor') { // chop the noise like blades
+        const chop = c.createGain(); chop.gain.value = 0.55; lfo = c.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 22; const d = c.createGain(); d.gain.value = 0.45; lfo.connect(d); d.connect(chop.gain); lfo.start();
+        f.connect(chop); chop.connect(g);
+      } else f.connect(g);
+      if (p) { g.connect(p); p.connect(this.sfxGain); } else g.connect(this.sfxGain);
+      src.start(); L = this.loops[name] = { src, f, g, p, o, lfo };
+    }
+    const slow = 1 - 0.3 * this.slowK;
+    L.g.gain.setTargetAtTime(Math.max(0, level), t, 0.06);
+    if (L.o) L.o.frequency.setTargetAtTime(freq * slow, t, 0.05);
+    L.f.frequency.setTargetAtTime(freq * slow * (L.o ? 1 : 1), t, 0.05);
+    if (L.lfo) L.lfo.frequency.setTargetAtTime(22 * slow, t, 0.1);
+    if (L.p) L.p.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.1);
+  }
+  /** Stop every held sound (pause, death, floor change). */
+  hush() { this.slowK = this.dangerK = 0; this.earT = 0; for (const k of Object.keys(this.loops)) { const L = this.loops[k]; try { L.g.gain.value = 0; L.src.stop(); L.lfo?.stop(); } catch { /* gone */ } delete this.loops[k]; } }
+  /** 6 and 9, every frame: slow = how slowed time is (0..1), danger = how close to death (0..1). */
+  mood(slow: number, danger: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.slowK += (slow - this.slowK) * 0.25; this.dangerK += (danger - this.dangerK) * 0.08;
+    const ear = Math.max(0, this.earT - t) / 1.2;
+    const fxHz = Math.min(20000 * (1 - 0.86 * this.slowK), 20000 * (1 - 0.95 * ear));
+    this.fxLP.frequency.setTargetAtTime(Math.max(600, fxHz), t, 0.04);
+    const musHz = 20000 * (1 - 0.85 * this.slowK) * (1 - 0.95 * this.dangerK) * (1 - 0.9 * ear);
+    this.musLP.frequency.setTargetAtTime(Math.max(380, musHz), t, 0.08);
+    this.musDip.gain.setTargetAtTime(1 - 0.35 * this.slowK - 0.3 * this.dangerK - 0.4 * ear, t, 0.08);
+  }
+  /** 7: a big blast leaves the ears ringing: a thin tone, everything muffled for a moment, the rain knocked quiet. */
+  earRing(k = 1) {
+    if (!this.ctx) return;
+    this.earT = Math.max(this.earT, this.ctx.currentTime + 1.2 * k);
+    this.play('ear', k);
+    if (this.amb) { const g = this.amb.g.gain, t = this.ctx.currentTime; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(this.amb.vol * 0.15, t + 0.08); g.setTargetAtTime(this.amb.vol, t + 0.9, 0.7); }
+  }
+  /** 10: a drum line over the zone music while the doors are locked. */
+  drumsOn(on: boolean, bpm = 120) {
+    this.drums.on = on; if (on) this.drums.bpm = bpm;
+    if (this.ctx && this.drums.gain) this.drums.gain.gain.setTargetAtTime(on ? 0.55 : 0, this.ctx.currentTime, on ? 0.3 : 0.8);
+    if (on && this.ctx && this.drums.next < this.ctx.currentTime) { this.drums.next = this.ctx.currentTime + 0.05; this.drums.step = 0; }
+  }
+  private drumTick() {
+    const d = this.drums, c = this.ctx; if (!c || !d.gain || (!d.on && d.gain.gain.value < 0.01)) return;
+    const spb = 60 / d.bpm / 4, pat = 'k.h.s.hkk.h.s.hhk.h.s.hkk.hks.ss';
+    while (d.next < c.currentTime + 0.2) {
+      const k = pat[d.step % 32], t = d.next;
+      if (k === 'k') { const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.11); g.gain.setValueAtTime(1, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.28); o.connect(g); g.connect(d.gain); o.start(t); o.stop(t + 0.3); }
+      else if (k !== '.' && this.noiseBuf) {
+        const src = c.createBufferSource(); src.buffer = this.noiseBuf; const f = c.createBiquadFilter(), g = c.createGain();
+        if (k === 's') { f.type = 'bandpass'; f.frequency.value = 1600; f.Q.value = 0.7; g.gain.setValueAtTime(0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2); }
+        else { f.type = 'highpass'; f.frequency.value = 6500; g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05); }
+        src.connect(f); f.connect(g); g.connect(d.gain); src.start(t, Math.random()); src.stop(t + 0.25);
+      }
+      d.next += spb; d.step++;
+    }
   }
   song(name: SongName | null) { if (this.files) this.files.play(name); else this.music?.play(name); }
   /** True once a recorded effect has loaded (tests). */
   get recorded() { return Object.keys(this.rec).length; }
-  duck(on: boolean) { if (this.ctx) this.musGain.gain.setTargetAtTime(on ? this.musVol * 0.2 : this.musVol * 0.5, this.ctx.currentTime, 0.2); }
-  update() { this.music?.schedule(); }
+  duck(on: boolean) { if (this.ctx) this.musGain.gain.setTargetAtTime(on ? this.musVol * 0.2 : this.musVol * 0.5, this.ctx.currentTime, 0.2); if (on) { this.hush(); this.slowK = this.dangerK = 0; this.earT = 0; this.mood(0, 0); } }
+  update() { this.music?.schedule(); this.drumTick(); }
 }
 
 // --------------------------------------------------------------------- recorded music

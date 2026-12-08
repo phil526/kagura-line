@@ -44,7 +44,25 @@ class Builder {
 export interface PropView { prop: Prop; obj: THREE.Object3D }
 export interface DoorView { obj: THREE.Object3D; light: THREE.Mesh }
 
+/** 0.8.0 (VFX idea 2): a cone of light under a lamp, lit through the rain, steam and dust (motes drift down it). */
+const SHAFT_VS = `varying vec2 vUv; varying vec3 vN; varying vec3 vW;
+void main(){ vUv = uv; vN = normalize(normalMatrix * normal); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const SHAFT_FS = `uniform vec3 uCol; uniform float uK, uT, uMotes; varying vec2 vUv; varying vec3 vN; varying vec3 vW;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main(){
+  float face = pow(abs(vN.z), 1.6);                // soft at the silhouette, so it reads as a volume
+  float down = smoothstep(0.0, 0.35, vUv.y) * (0.35 + 0.65 * vUv.y);   // brightest by the lamp, fading toward the floor
+  float streak = 0.75 + 0.25 * sin(vUv.x * 50.0 + sin(vUv.x * 13.0) * 2.0);
+  vec2 g = vec2(vUv.x * 40.0, vUv.y * 18.0 + uT * 1.6); vec2 id = floor(g); vec2 fr = fract(g) - 0.5;
+  float mote = step(0.93, h(id)) * smoothstep(0.18, 0.0, length(fr)) * uMotes;
+  float a = (face * down * streak * 0.1 + mote * 0.5 * down) * uK;
+  gl_FragColor = vec4(uCol * a, a);
+}`;
+
+const _red = new THREE.Color(1.1, 0.3, 0.22);
+
 export class LevelView {
+  shafts: { m: THREE.Mesh; mat: THREE.ShaderMaterial; lamp: { f?: number }; base: THREE.Color }[] = [];
   group = new THREE.Group();
   doors: DoorView[] = [];
   props: PropView[] = [];
@@ -206,6 +224,16 @@ export class LevelView {
     for (const l of lamps) {
       const col = new THREE.Color(...lv.zone.lamps[l.col]);
       pool(l.x, l.z, col, 7.5, 0.08);
+      // 0.8.0 (VFX idea 2): the light shaft under it (thicker in the rain and steam of the docks and transit)
+      if (!l.flicker || Math.random() < 0.7) {
+        const top = lv.zone.wallH + 1.2, geo = new THREE.CylinderGeometry(0.3, 1.7, top, 20, 1, true);
+        geo.translate(0, top / 2, 0);
+        const mat = new THREE.ShaderMaterial({ vertexShader: SHAFT_VS, fragmentShader: SHAFT_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+          uniforms: { uCol: { value: col.clone().multiplyScalar(1.1) }, uK: { value: 1 }, uT: { value: 0 }, uMotes: { value: lv.zone.key === 'servers' ? 1 : 0.6 } } });
+        this.mats.push(mat);
+        const m = new THREE.Mesh(geo, mat); m.position.set(l.x, 0, l.z); m.renderOrder = 6; this.group.add(m);
+        this.shafts.push({ m, mat, lamp: l, base: col.clone().multiplyScalar(1.1) });
+      }
 
     }
     // ---- lift pad
@@ -312,6 +340,13 @@ export class LevelView {
 
   update(dt: number, t: number, alarm = 0) {
     this.decor.update(dt, t, alarm);
+    // the shafts follow their lamp's sputter; in a lockdown they stutter and blush red
+    const wet = this.lv.zone.key === 'docks' ? 1.1 : this.lv.zone.key === 'transit' ? 1 : 0.85;
+    for (const s of this.shafts) {
+      const st = alarm > 0.3 && Math.sin(t * 31 + s.m.position.x) > 0.75 ? 0.35 : 1;
+      s.mat.uniforms.uK.value = (s.lamp.f ?? 1) * st * wet; s.mat.uniforms.uT.value = t;
+      (s.mat.uniforms.uCol.value as THREE.Color).copy(s.base).lerp(_red, alarm * 0.3);
+    }
     this.lv.doors.forEach((d, i) => {
       d.t += ((d.open ? 1 : 0) - d.t) * Math.min(1, dt * 7);
       const v = this.doors[i];

@@ -60,6 +60,40 @@ function beam(): THREE.Texture {
   beamTex = new THREE.CanvasTexture(c);
   return beamTex;
 }
+/** 0.8.0 (VFX ideas 1 and 4): a bullet hole: a dark pit with a ragged rim; the shader adds the glow that cools. */
+let holeTex: THREE.Texture | null = null;
+function holeShape(): THREE.Texture {
+  if (holeTex) return holeTex;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 30); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.28, 'rgba(8,8,10,0.95)'); gr.addColorStop(0.45, 'rgba(30,28,26,0.6)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 1.5;
+  for (let i = 0; i < 7; i++) { const a = Math.random() * 6.28, l = 12 + Math.random() * 14; g.beginPath(); g.moveTo(32 + Math.cos(a) * 6, 32 + Math.sin(a) * 6); g.lineTo(32 + Math.cos(a + 0.2) * l * 0.6, 32 + Math.sin(a + 0.2) * l * 0.6); g.lineTo(32 + Math.cos(a) * l, 32 + Math.sin(a) * l); g.stroke(); }
+  holeTex = new THREE.CanvasTexture(c);
+  return holeTex;
+}
+const HOLE_MAX = 260;
+function makeHoles(): THREE.InstancedMesh {
+  const geo = new THREE.PlaneGeometry(1, 1);
+  geo.setAttribute('born', new THREE.InstancedBufferAttribute(new Float32Array(HOLE_MAX), 1));
+  const mat = new THREE.MeshBasicMaterial({ map: holeShape(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+  const uT = { value: 0 };
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uT = uT;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float born; varying float vAge;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvAge = born;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uT; varying float vAge;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      { float age = max(0.0, uT - vAge); float hot = exp(-age / 1.1); float rr = length(vMapUv - 0.5) * 2.0;
+        float ringK = smoothstep(0.55, 0.15, rr) * smoothstep(0.0, 0.18, rr);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(1.0, 0.35, 0.05), vec3(1.0, 0.85, 0.5), hot * hot), ringK * hot);
+        diffuseColor.a = max(diffuseColor.a, ringK * hot); }`);
+  };
+  mat.customProgramCacheKey = () => 'kl-holes';
+  const m = new THREE.InstancedMesh(geo, mat, HOLE_MAX); m.count = 0; m.frustumCulled = false; m.renderOrder = 2;
+  m.userData.uT = uT;
+  return m;
+}
 const BRASS = new THREE.MeshToonMaterial({ color: 0xc89a40, emissive: 0x302008 });
 const SHELL_GEO = new THREE.CylinderGeometry(0.035, 0.035, 0.12, 6); SHELL_GEO.rotateZ(Math.PI / 2);
 
@@ -118,6 +152,12 @@ export class Fx {
   private boomK = 0;
   /** Inked flame clumps, shards and floor cracks (0.3.2). */
   cel: CelFx;
+  private holes: THREE.InstancedMesh; private holeN = 0; time = 0;
+  /** 0.8.0 (VFX idea 3): how wet the floor is at a point (0 dry .. 1 soaked); set by game.ts per zone. */
+  wetAt: ((x: number, z: number) => number) | null = null;
+  private reflect: QuadPool;
+  /** The lights flashing right now (game.ts fills it from its flash lights). */
+  lit: { x: number; z: number; col: number; i: number; k: number; boom: boolean }[] = [];
 
   constructor(private scene: THREE.Scene) {
     const MAX = 900;
@@ -138,9 +178,53 @@ export class Fx {
     this.squares = new QuadPool(scene, square(), 400, false);
     this.beams = new QuadPool(scene, beam(), 24, false);
     this.drops = new QuadPool(scene, glow(), 300, false);
+    this.holes = makeHoles(); scene.add(this.holes);
+    this.reflect = new QuadPool(scene, glow(), 48, true); this.reflect.mesh.renderOrder = 1;
     for (let i = 0; i < 24; i++) { const m = new THREE.Mesh(SHELL_GEO, BRASS); m.visible = false; scene.add(m); this.shells.push({ m, vx: 0, vy: 0, vz: 0, life: 0, spin: 0 }); }
   }
 
+  /** 0.8.0 (VFX ideas 1 and 4): a hole punched in a wall (facing nx, nz) that glows orange and cools to black, and stays. */
+  hole(x: number, y: number, z: number, nx: number, nz: number, size = 0.32) {
+    const i = this.holeN++ % HOLE_MAX, m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(Y, Math.atan2(nx, nz)).multiply(tmpQ.setFromAxisAngle(Z, Math.random() * 6.28));
+    m.compose(new THREE.Vector3(x + nx * 0.02, y, z + nz * 0.02), q, new THREE.Vector3(size, size, 1));
+    this.holes.setMatrixAt(i, m); this.holes.instanceMatrix.needsUpdate = true;
+    const b = this.holes.geometry.getAttribute('born') as THREE.InstancedBufferAttribute; b.setX(i, this.time); b.needsUpdate = true;
+    this.holes.count = Math.min(HOLE_MAX, this.holeN);
+  }
+  /** 0.8.0 (VFX idea 4): sparks thrown off along a direction (a round glancing off, or going on through). */
+  ricochet(x: number, y: number, z: number, dx: number, dz: number, n: number, col = 0xffc060, speed = 9) {
+    if (this.list.length > 1600) n = Math.min(n, 2);
+    const a0 = Math.atan2(dx, dz);
+    for (let i = 0; i < n; i++) { const a = a0 + (Math.random() - 0.5) * 0.9, s = speed * (0.5 + Math.random() * 0.7); this.list.push({ x, y, z, vx: Math.sin(a) * s, vy: 1 + Math.random() * 3.5, vz: Math.cos(a) * s, life: 0.18 + Math.random() * 0.22, max: 0.4, size: 0.12, col: new THREE.Color(col), kind: 'spark', rot: 0, grav: 18 }); }
+  }
+  /** 0.8.0 (VFX idea 8): motes drawn in from all round, the tell of a big charge. */
+  suck(x: number, y: number, z: number, r: number, col: number, n = 3) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.28, rr = r * (0.7 + Math.random() * 0.5), h = (Math.random() - 0.5) * 1.6, life = 0.35 + Math.random() * 0.15;
+      this.list.push({ x: x + Math.cos(a) * rr, y: y + h, z: z + Math.sin(a) * rr, vx: -Math.cos(a) * rr / life, vy: -h / life, vz: -Math.sin(a) * rr / life, life, max: life, size: 0.14 + Math.random() * 0.1, col: new THREE.Color(Math.random() < 0.3 ? 0xffffff : col), kind: 'glow', rot: 0, grav: 0 });
+    }
+  }
+  /** 0.8.0 (VFX idea 10): a little fire left burning on the floor (smoulder spots call this). */
+  embers(x: number, z: number, k = 1) {
+    if (Math.random() < 0.5 * k) this.flame(x + (Math.random() - 0.5) * 0.5, 0.15, z + (Math.random() - 0.5) * 0.5);
+    if (Math.random() < 0.12 * k) this.list.push({ x: x + (Math.random() - 0.5) * 0.4, y: 0.4, z: z + (Math.random() - 0.5) * 0.4, vx: 0.25, vy: 0.7 + Math.random() * 0.4, vz: -0.1, life: 2.4, max: 2.4, size: 0.5 + Math.random() * 0.4, col: new THREE.Color(0x3a3c42), kind: 'smoke', rot: Math.random() * 3, grav: -0.1 });
+    if (Math.random() < 0.08 * k) this.sparksAt(x, 0.3, z, 1, 0xffb040, 2);
+  }
+  /** 0.8.0 (VFX idea 5): Spread fires a wide fan: two more flashes splayed out either side. */
+  fan(x: number, y: number, z: number, yaw: number) {
+    for (const o of [-0.32, 0.32]) { const a = yaw + o, size = 0.6 + Math.random() * 0.3; this.list.push({ x: x + Math.sin(a) * size * 0.6, y, z: z + Math.cos(a) * size * 0.6, vx: 0, vy: 0, vz: 0, life: 0.06, max: 0.06, size, sx: 0.55, col: new THREE.Color(0xffe0a0), kind: 'mflash', rot: a + Math.PI, grav: 0 }); }
+    this.list.push({ x, y: 0.06, z, vx: 0, vy: 0, vz: 0, life: 0.08, max: 0.08, size: 1.3, col: new THREE.Color(0xffb050), kind: 'ring', rot: 0, grav: 0 });
+  }
+  /** 0.8.0 (VFX idea 5): what a special round leaves behind it: homing rounds a smoke trail, ricochets a spark trail. */
+  trail(x: number, y: number, z: number, kind: 'smoke' | 'spark') {
+    if (this.list.length > 1500) return;
+    if (kind === 'smoke') this.list.push({ x, y, z, vx: (Math.random() - 0.5) * 0.3, vy: 0.25, vz: (Math.random() - 0.5) * 0.3, life: 0.55, max: 0.55, size: 0.22, col: new THREE.Color(0xc4d8cc), kind: 'smoke', rot: Math.random() * 3, grav: 0 });
+    else this.list.push({ x, y, z, vx: (Math.random() - 0.5) * 1.5, vy: Math.random() * 1.5, vz: (Math.random() - 0.5) * 1.5, life: 0.25, max: 0.25, size: 0.1, col: new THREE.Color(Math.random() < 0.5 ? 0xffa040 : 0xffe090), kind: 'spark', rot: 0, grav: 8 });
+  }
+  /** 0.8.0 (VFX idea 6): rings that ripple out one after another (the Pulse). */
+  ripple(x: number, z: number, r: number, col: number) {
+    for (let k = 0; k < 4; k++) this.list.push({ x, y: 0.16, z, vx: 0, vy: 0, vz: 0, life: 0.4, max: 0.4, size: r * (0.45 + k * 0.2), col: new THREE.Color(col), kind: 'ring', rot: 0, grav: 0, wait: k * 0.06 });
+  }
   muzzle(x: number, y: number, z: number, col = 0xffd060, yaw?: number) {
     flashes.push({ x, y: y + 0.3, z, col: 0xffb868, i: 9, d: 7, life: 0.07, boom: false });
     this.flashLight.position.set(x, y + 0.5, z); this.flashLight.color.setHex(col); this.flashK = 1;
@@ -250,6 +334,16 @@ export class Fx {
   /** Draw this frame's rounds and particles. */
   draw(dt: number, cam: THREE.Camera, foeRounds: { x: number; z: number; vx: number; vz: number; r: number; col: number }[], myRounds: { x: number; z: number; vx: number; vz: number; col: number; big: boolean; y?: number }[], spawns: { x: number; z: number; k: number; col: number }[]) {
     this.camQ.copy(cam.quaternion);
+    this.time += dt; (this.holes.userData.uT as { value: number }).value = this.time;
+    // 0.8.0 (VFX idea 3): flashes and blasts shine back off the wet deck and puddles, a long streak toward the camera
+    this.reflect.begin();
+    if (this.wetAt) for (const f of this.lit) {
+      const w = this.wetAt(f.x, f.z); if (w <= 0.02 || f.k <= 0.01) continue;
+      const dx = cam.position.x - f.x, dz = cam.position.z - f.z, a = Math.atan2(dx, dz), l = Math.min(1.6, f.i / 25);
+      const len = (f.boom ? 5 : 2.2) * l + 0.6;
+      this.reflect.add(f.x + Math.sin(a) * len * 0.35, 0.035, f.z + Math.cos(a) * len * 0.35, (f.boom ? 1.6 : 0.6) * l + 0.2, len, a, f.col, w * f.k * (f.boom ? 0.9 : 0.5));
+    }
+    this.reflect.end();
     this.orbs.begin(); this.orbCores.begin(); this.tracers.begin(); this.sparks.begin(); this.stars.begin(); this.smoke.begin(); this.flatGlow.begin();
     this.inks.begin(); this.mflash.begin(); this.squares.begin(); this.beams.begin(); this.drops.begin();
     // 0.7.0 (idea 8): enemy rounds: an ink rim, the coloured glow, a hot white core and a short fading trail
@@ -318,7 +412,7 @@ export class Fx {
   }
 
   clear() {
-    this.list.length = 0; this.cel.clear(); this.waves.length = 0;
+    this.list.length = 0; this.cel.clear(); this.waves.length = 0; this.holeN = 0; this.holes.count = 0;
     for (const sh of this.shells) sh.m.visible = false;
     for (const c of this.chunks) { this.scene.remove(c.m); c.m.geometry.dispose(); }
     this.chunks.length = 0;
