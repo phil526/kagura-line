@@ -97,6 +97,7 @@ export class HeroFx {
       const a2 = this.anchor.clone().addScaledVector(new THREE.Vector3(Math.cos(h.root.rotation.y), 0, -Math.sin(h.root.rotation.y)), 0.08);
       this.scarfB.step(a2, this.back, wind.multiplyScalar(0.8), dt, t + 1);
     }
+
     this.scarfA.visible = this.scarfB.visible = visible && !h.model;   // the 3D courier wears his own scarf
     // aim ring + arrow
     const alive = p.dead === 0;

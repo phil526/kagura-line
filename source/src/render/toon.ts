@@ -66,7 +66,7 @@ function rimify(m: THREE.MeshToonMaterial, rim: THREE.Color, k: { value: number 
   mm.onBeforeCompile = sh => {
     sh.uniforms.rimCol = { value: rim }; sh.uniforms.rimK = k;
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 rimCol; uniform float rimK;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ float f = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0); totalEmissiveRadiance += rimCol * smoothstep(0.55, 0.95, f) * rimK; }');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ float f = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0); totalEmissiveRadiance += rimCol * smoothstep(0.72, 0.98, f) * rimK; }');
   };
   mm.customProgramCacheKey = () => 'rim';
   return mm;
@@ -155,7 +155,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.02, 0.68); gun.add(muzzle);
   const neck = new THREE.Object3D(); neck.position.set(0, 0.56, -0.1); torso.add(neck);
   const eyes: THREE.Mesh[] = [];
-  const rim = new THREE.Color(0x60e8ff);
+  const rim = new THREE.Color(0xffc48c);   // 0.8.3: a warm, thin rim (the cold cyan one washed him out)
   root.traverse(q => {
     const m = q as THREE.Mesh;
     if (!m.isMesh) return;
@@ -169,7 +169,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
   const src = courierSource;
   if (src) {
     const look = (map: THREE.Texture | null) => ghost ?? courierShade(rimify(new THREE.MeshToonMaterial({ map, color: 0xffffff, gradientMap: ramp() }), rim, heroFx.rim));
-    const model = new CourierModel(src.scene, look, src.texture, ghost ? 0 : 0.012, COURIER_FACING);
+    const model = new CourierModel(src.scene, look, src.texture, ghost ? 0 : 0.021, COURIER_FACING);   // 0.8.3: thicker ink (was 0.012)
     if (model.ok) {
       root.traverse(q => { if ((q as THREE.Mesh).isMesh && !isUnder(q, gun)) q.visible = false; });
       root.add(model.group);
