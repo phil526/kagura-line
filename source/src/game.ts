@@ -764,6 +764,7 @@ export class Game {
         const big = f.type === 'hauler' || f.type === 'boss' || f.champion;
         const was = f.deathT; f.deathT += dt;
         if (big && f.deathT < 0.55) {
+          if (was === 0) this.fx.ova.critical(f.x, f.z, f.type === 'boss' ? 2.5 : 1.4);   // 0.8.1: the core goes, a beat before the blast
           // topple, smoking, before it goes up
           f.rig.root.rotation.x = -(Math.min(1, f.deathT / 0.55) ** 2) * 0.5; f.rig.root.position.y = -f.deathT * 0.4;
           if (Math.random() < dt * 30) this.fx.sparksAt(f.x + (Math.random() - 0.5) * f.r, 1 + Math.random(), f.z + (Math.random() - 0.5) * f.r, 2, 0xffb040, 5);
@@ -771,6 +772,7 @@ export class Game {
         }
         if (!big || was < 0.55) {
           this.fx.explode(f.x, f.z, f.type === 'boss' ? 2.5 : big ? 1.4 : 0.6);
+          if (big) this.fx.ova.pops(f.x, f.z, f.type === 'boss' ? 2.5 : 1.4, f.type === 'boss' ? 3 : 2);
           this.amb2.mark(0, f.x, f.z, f.type === 'boss' ? 7 : big ? 4 : 2.2);
           this.shatter(f);
           this.scene.remove(f.rig.root); this.scene.remove(f.shadow); if (f.aura) this.scene.remove(f.aura); this.foes.splice(i, 1);
