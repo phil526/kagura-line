@@ -1,7 +1,9 @@
 // Keyboard + mouse, gamepads and touch (twin sticks or a D-pad), merged into one player input.
 import { XBOX } from './platform';
 
-export interface PlayerInput { mx: number; mz: number; ax: number; az: number; fire: boolean; roll: boolean; pulse: boolean; surge: boolean; aimed: boolean }
+/** ax/az: aim. aimMode 's' = a screen direction (x right, y down) from a stick or the arrow keys, 'w' = a world direction,
+ *  'p' = a point on screen (px, py) such as the mouse cursor: the game turns these into a world aim through the camera. */
+export interface PlayerInput { mx: number; mz: number; ax: number; az: number; fire: boolean; roll: boolean; pulse: boolean; surge: boolean; aimed: boolean; aimMode: 's' | 'w' | 'p'; px: number; py: number }
 export interface MenuInput { dx: number; dy: number; confirm: boolean; back: boolean; pause: boolean }
 
 const DEAD = 0.22;
@@ -11,13 +13,16 @@ const stick = (x: number, y: number): [number, number] => {
   const k = Math.min(1, (l - DEAD) / (0.92 - DEAD)) / l;
   return [x * k, y * k];
 };
-const blank = (): PlayerInput => ({ mx: 0, mz: 0, ax: 0, az: 0, fire: false, roll: false, pulse: false, surge: false, aimed: false });
+const blank = (): PlayerInput => ({ mx: 0, mz: 0, ax: 0, az: 0, fire: false, roll: false, pulse: false, surge: false, aimed: false, aimMode: 's', px: 0, py: 0 });
 
 interface TouchStick { id: number; ox: number; oy: number; x: number; y: number; el: HTMLElement; knob: HTMLElement }
 
 export class Input {
   private keys = new Set<string>();
   private mouseX = 0; private mouseY = 0; private mouseDown = false; private rightDown = false; mouseActive = false;
+  /** Last touch, so the mouse events a phone or iPad fakes after a tap are ignored. */
+  private lastTouch = -1e9;
+  private fakeMouse() { return performance.now() - this.lastTouch < 1200; }
   private menu: MenuInput = { dx: 0, dy: 0, confirm: false, back: false, pause: false };
   private padPrev: Record<number, { x: number; y: number; a: boolean; b: boolean; start: boolean; t: number }> = {};
   private moveStick: TouchStick | null = null;
@@ -65,14 +70,19 @@ export class Input {
     });
     window.addEventListener('keyup', e => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.mouseDown = false; this.rightDown = false; });
-    window.addEventListener('mousemove', e => { this.mouseX = e.clientX; this.mouseY = e.clientY; if (!XBOX) this.mouseActive = true; this.mouseMovedAt = performance.now(); });
-    canvas.addEventListener('mousedown', e => {
+    window.addEventListener('mousemove', e => { if (this.fakeMouse()) return; this.mouseX = e.clientX; this.mouseY = e.clientY; if (!XBOX) this.mouseActive = true; this.mouseMovedAt = performance.now(); });
+    // on window, not the canvas: in play the touch layer covers the canvas and would swallow the click
+    window.addEventListener('mousedown', e => {
+      if (this.fakeMouse()) return;
+      const t = e.target as HTMLElement;
+      if (t !== canvas && (!t.closest('#touch') || t.closest('.tbtn'))) return;
       this.mouseX = e.clientX; this.mouseY = e.clientY; if (!XBOX) this.mouseActive = true; this.padUsed = false;
       if (e.button === 0) this.mouseDown = true;
       if (e.button === 2) this.rightDown = true;
     });
     window.addEventListener('mouseup', e => { if (e.button === 0) this.mouseDown = false; if (e.button === 2) this.rightDown = false; });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
+    document.getElementById('touch')?.addEventListener('contextmenu', e => e.preventDefault());
     this.initTouch();
   }
 
@@ -125,6 +135,7 @@ export class Input {
     const btnIds: Record<number, string> = {};
     layer.addEventListener('pointerdown', e => {
       if (e.pointerType === 'mouse') return;
+      this.lastTouch = performance.now();
       this.touchUsed = true; this.mouseActive = false; this.padUsed = false; layer.classList.add('used');
       const t = (e.target as HTMLElement).closest('.tbtn') as HTMLElement | null;
       if (t) { const k = t.dataset.k as 'roll'; this.tBtn[k] = true; btnIds[e.pointerId] = k; t.classList.add('dn'); e.preventDefault(); return; }
@@ -135,9 +146,11 @@ export class Input {
       e.preventDefault();
     });
     layer.addEventListener('pointermove', e => {
+      if (e.pointerType !== 'mouse') this.lastTouch = performance.now();
       for (const s of [this.moveStick, this.aimStick]) if (s && s.id === e.pointerId) { s.x = e.clientX; s.y = e.clientY; place(s); }
     });
     const up = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') this.lastTouch = performance.now();
       const k = btnIds[e.pointerId];
       if (k) { (this.tBtn as any)[k] = false; btns[k].classList.remove('dn'); delete btnIds[e.pointerId]; }
       if (this.moveStick && this.moveStick.id === e.pointerId) { release(this.moveStick); this.moveStick = null; }
@@ -223,9 +236,9 @@ export class Input {
     const ax = (has('ArrowRight') ? 1 : 0) - (has('ArrowLeft') ? 1 : 0);
     const az = (has('ArrowDown') ? 1 : 0) - (has('ArrowUp') ? 1 : 0);
     if (ax || az) { const l = Math.hypot(ax, az); inp.ax = ax / l; inp.az = az / l; inp.fire = true; inp.aimed = true; this.mouseActive = false; return inp; }
-    if (this.mouseActive) {
+    if (this.mouseActive && !this.fakeMouse()) {
       const g = this.screenToGround(this.mouseX, this.mouseY), p = this.playerPos();
-      if (g) { const dx = g.x - p.x, dz = g.z - p.z, l = Math.hypot(dx, dz); if (l > 0.2) { inp.ax = dx / l; inp.az = dz / l; inp.aimed = true; } }
+      if (g) { const dx = g.x - p.x, dz = g.z - p.z, l = Math.hypot(dx, dz); if (l > 0.2) { inp.ax = dx / l; inp.az = dz / l; inp.aimed = true; inp.aimMode = 'p'; inp.px = this.mouseX; inp.py = this.mouseY; } }
       inp.fire = this.mouseDown;
     }
     if (has('KeyJ') || has('ControlLeft')) inp.fire = true;
@@ -243,7 +256,7 @@ export class Input {
     const out = blank();
     if (Math.hypot(a.mx, a.mz) >= Math.hypot(b.mx, b.mz)) { out.mx = a.mx; out.mz = a.mz; } else { out.mx = b.mx; out.mz = b.mz; }
     const pick = b.aimed && !a.aimed ? b : a.aimed && !b.aimed ? a : b.fire && !a.fire ? b : a;
-    out.ax = pick.ax; out.az = pick.az; out.aimed = a.aimed || b.aimed;
+    out.ax = pick.ax; out.az = pick.az; out.aimMode = pick.aimMode; out.px = pick.px; out.py = pick.py; out.aimed = a.aimed || b.aimed;
     out.fire = a.fire || b.fire; out.roll = a.roll || b.roll; out.pulse = a.pulse || b.pulse; out.surge = a.surge || b.surge;
     return out;
   }
@@ -253,8 +266,8 @@ export class Input {
     // Firing with no aim given (fire key, touch tap, trigger): aim at the nearest foe.
     if (!inp.aimed) {
       const f = this.nearestFoe();
-      if (f && (inp.fire || !this.mouseActive)) { inp.ax = f[0]; inp.az = f[1]; }
-      else if (Math.hypot(inp.mx, inp.mz) > 0.2) { const l = Math.hypot(inp.mx, inp.mz); inp.ax = inp.mx / l; inp.az = inp.mz / l; }
+      if (f && (inp.fire || !this.mouseActive)) { inp.ax = f[0]; inp.az = f[1]; inp.aimMode = 'w'; }
+      else if (Math.hypot(inp.mx, inp.mz) > 0.2) { const l = Math.hypot(inp.mx, inp.mz); inp.ax = inp.mx / l; inp.az = inp.mz / l; inp.aimMode = 'w'; }
     }
     return inp;
   }

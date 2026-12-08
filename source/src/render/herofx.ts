@@ -84,7 +84,7 @@ export class HeroFx {
   surge() { this.surgeT = 2.6; }
   pulse() { this.waveT = 0.45; }
 
-  update(dt: number, t: number, p: { x: number; z: number; vx: number; vz: number; aimYaw: number; moveYaw: number; roll: number; dead: number; hp: number; maxHp: number }, speed: number, laserLen: number, visible: boolean) {
+  update(dt: number, t: number, p: { x: number; z: number; vx: number; vz: number; aimYaw: number; shotYaw?: number; moveYaw: number; roll: number; dead: number; hp: number; maxHp: number }, speed: number, laserLen: number, visible: boolean) {
     const h = this.hero;
     h.root.updateMatrixWorld(true);
     // scarf: two tails from the back of the neck, blown back by running
@@ -108,7 +108,7 @@ export class HeroFx {
     // laser from the muzzle
     const m = new THREE.Vector3(); h.muzzle.getWorldPosition(m);
     const pos = this.laser.geometry.getAttribute('position') as THREE.BufferAttribute;
-    pos.setXYZ(0, m.x, m.y, m.z); pos.setXYZ(1, m.x + Math.sin(p.aimYaw) * laserLen, m.y, m.z + Math.cos(p.aimYaw) * laserLen); pos.needsUpdate = true;
+    pos.setXYZ(0, m.x, m.y, m.z); const sy = p.shotYaw ?? p.aimYaw; pos.setXYZ(1, m.x + Math.sin(sy) * laserLen, m.y, m.z + Math.cos(sy) * laserLen); pos.needsUpdate = true;
     this.laser.visible = alive && p.roll <= 0 && visible;
     // afterimages
     this.history.unshift({ x: p.x, z: p.z, t, speed, aim: p.aimYaw, move: p.moveYaw, roll: p.roll });
