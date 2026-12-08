@@ -6,7 +6,7 @@ export type PowerKind = 'hp' | WeaponPower | BuffPower;
 export interface PowerDef { name: string; sub: string; col: number; time: number; weapon: boolean }
 export const POWERS: Record<Exclude<PowerKind, 'hp'>, PowerDef> = {
   rapid: { name: 'RAPID FIRE', sub: '12 SECONDS', col: 0xffd040, time: 12, weapon: true },
-  spread: { name: 'SPREAD SHOT', sub: '12 SECONDS', col: 0xff60c0, time: 12, weapon: true },
+  spread: { name: 'SPREAD SHOT', sub: '12 SECONDS', col: 0xffa060, time: 12, weapon: true },
   pierce: { name: 'PIERCE ROUNDS', sub: '12 SECONDS', col: 0x60e0ff, time: 12, weapon: true },
   ricochet: { name: 'RICOCHET ROUNDS', sub: 'SHOTS BOUNCE OFF WALLS', col: 0xff9a30, time: 12, weapon: true },
   arc: { name: 'ARC CHAIN', sub: 'HITS JUMP TO TWO MORE', col: 0x9a80ff, time: 12, weapon: true },

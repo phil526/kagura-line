@@ -1,4 +1,6 @@
+import * as THREE from 'three';
 import { POWERS } from './powers';
+import { icon } from './icons';
 // HUD, radio, banners and menus (DOM over the canvas). Menus work by mouse, touch, keys and pad.
 import heroImg from '../art/ui/hero.jpg';
 import opImg from '../art/ui/operator.jpg';
@@ -19,9 +21,16 @@ export class Hud {
   private miniG = this.mini.getContext('2d')!;
   private radioQ: string[] = []; private radioT = 0; private radioText = ''; private radioShown = 0;
   private bannerT = 0;
+  private lastHp = -1; private hitT = 0; private glitchT = 4; private lastChain = 0; private lastPulseCd = 0; private lastSurge = 0; private lastRollCd = 0;
+  private arrows: HTMLElement[] = [];
+  private tiles = { pulse: $('t-pulse'), surge: $('t-surge'), roll: $('t-roll') };
+  private slotKey = ''; private wKey = '';
+  private v = new THREE.Vector3();
   constructor() {
     ($('portrait') as HTMLImageElement).src = heroImg;
     ($('radioface') as HTMLImageElement).src = opImg;
+    for (const k of ['pulse', 'surge', 'roll'] as const) (this.tiles[k].querySelector('img') as HTMLImageElement).src = icon(k);
+    for (let i = 0; i < 10; i++) { const a = document.createElement('i'); a.style.display = 'none'; $('edge').appendChild(a); this.arrows.push(a); }
   }
   show(on: boolean) { this.root.classList.toggle('on', on); }
   radio(lines: string[]) { this.radioQ.push(...lines); if (!this.radioText) this.nextLine(); }
@@ -37,11 +46,14 @@ export class Hud {
     ($('radioname') as HTMLElement).textContent = who === 'op' ? 'DISPATCH' : who === 'aoi' ? `${SISTER} · RECORDING` : `${SISTER}?`;
     const img = who === 'op' ? opImg : face(who) || face('aoi') || opImg;
     const fi = $('radioface') as HTMLImageElement; if (fi.src !== img) fi.src = img;
+    if (who !== 'op') this.glitchT = 0; // the courier's own picture catches the interference
     audio.play(who === 'op' ? 'tick' : 'static', 0.6, who === 'warden' ? 0.6 : 0.7);
   }
   banner(text: string, sub = '') {
-    $('banner').innerHTML = `<b>${text}</b>${sub ? `<i>${sub}</i>` : ''}`;
-    $('banner').classList.remove('on'); void $('banner').offsetWidth; $('banner').classList.add('on');
+    const el = $('banner');
+    el.innerHTML = `<b>${text}</b>${sub ? `<i>${sub}</i>` : ''}`;
+    el.classList.remove('on', 'warn'); void el.offsetWidth; el.classList.add('on');
+    if (/LOCKDOWN|BROKE| OFF|CHAMPION/.test(text)) el.classList.add('warn');
     this.bannerT = 2.2;
   }
   update(dt: number, g: Game) {
@@ -50,28 +62,66 @@ export class Hud {
     $('floor').textContent = `F${g.floor + 1}/${TOTAL_FLOORS}`;
     $('zone').textContent = z.boss ? 'THE CROWN' : `${z.zone.name} · DECK ${z.local + 1}`;
     $('score').textContent = String(g.score).padStart(7, '0');
+    // 6 segmented bars (shield diamonds sit on the HP row)
     ($('hpbar') as HTMLElement).style.width = `${(p.hp / p.maxHp) * 100}%`;
     $('hpnum').textContent = String(Math.ceil(p.hp));
     $('hpbar').classList.toggle('low', p.hp < 30);
-    ($('pulsebar') as HTMLElement).style.width = `${(1 - p.pulseCd / p.pulseMax) * 100}%`;
+    $('shieldd').textContent = p.shield > 0 ? '◆'.repeat(p.shield) : '';
+    const pulseK = 1 - p.pulseCd / p.pulseMax;
+    ($('pulsebar') as HTMLElement).style.width = `${pulseK * 100}%`;
     $('pulse').classList.toggle('ready', p.pulseCd <= 0);
     ($('surgebar') as HTMLElement).style.width = `${p.surge}%`;
     $('surge').classList.toggle('ready', p.surge >= 100);
-    $('chain').style.opacity = g.chain > 1 ? '1' : '0';
-    $('chain').innerHTML = `×${g.chain}<i>CHAIN</i>`;
-    $('status').textContent = g.status || (g.level.lift.active ? 'LIFT READY · STEP ON THE PAD' : '');
-    $('status').style.opacity = $('status').textContent ? '1' : '0';
-    const tags: string[] = [];
+    // 2 + 3 ability tiles and the touch hex pads: cooldown sweep, a flash when one comes back
+    const cds = { pulse: p.pulseCd / p.pulseMax, surge: 1 - p.surge / 100, roll: p.rollCd / 0.62 };
+    for (const k of ['pulse', 'surge', 'roll'] as const) {
+      const cd = Math.max(0, Math.min(1, cds[k])), t = this.tiles[k];
+      t.style.setProperty('--cd', cd.toFixed(3)); t.classList.toggle('ready', cd <= 0);
+      const tb = document.querySelector(`.tb-${k}`) as HTMLElement | null;
+      if (tb) { tb.style.setProperty('--cd', cd.toFixed(3)); tb.classList.toggle('ready', cd <= 0); }
+    }
+    if (this.lastPulseCd > 0 && p.pulseCd <= 0) this.flash('pulse');
+    if (this.lastSurge < 100 && p.surge >= 100) this.flash('surge');
+    if (this.lastRollCd > 0 && p.rollCd <= 0) this.flash('roll');
+    this.lastPulseCd = p.pulseCd; this.lastSurge = p.surge; this.lastRollCd = p.rollCd;
+    // 5 the living portrait
+    const pw = $('pwrap');
+    if (this.lastHp >= 0 && p.hp < this.lastHp - 0.5) this.hitT = 0.32;
+    this.lastHp = p.hp;
+    this.hitT -= dt; pw.classList.toggle('hit', this.hitT > 0);
+    pw.classList.toggle('low', p.hp < 30 && p.hp > 0);
+    pw.classList.toggle('ready', p.surge >= 100 && p.hp >= 30);
+    this.glitchT -= dt;
+    if (this.glitchT <= 0) { this.glitchT = 4 + Math.random() * 6; pw.classList.remove('glitch'); void pw.offsetWidth; pw.classList.add('glitch'); setTimeout(() => pw.classList.remove('glitch'), 380); }
+    // 8 chain counter with a draining line
+    const ch = $('chain');
+    ch.style.opacity = g.chain > 1 ? '1' : '0';
+    if (g.chain > 1) { $('chainn').textContent = `×${g.chain}`; ($('chainline') as HTMLElement).style.transform = `scaleX(${Math.max(0, g.chainT / 3).toFixed(3)})`; }
+    if (g.chain > this.lastChain && g.chain > 1) { ch.classList.remove('pop'); void ch.offsetWidth; ch.classList.add('pop'); }
+    this.lastChain = g.chain;
+    const st = g.status || (g.level.lift.active ? 'LIFT READY · STEP ON THE PAD' : '');
+    $('status').textContent = st; $('status').style.opacity = st ? '1' : '0'; $('status').classList.toggle('lock', !!g.waveRoom);
+    // 4 weapon panel: the weapon power-up big, buffs as a strip of small painted slots
     const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
-    if (p.power) tags.push(`<em style="--c:${hex(POWERS[p.power].col)}">${POWERS[p.power].name}${p.power === 'rail' ? ` <u style="width:${Math.min(1, p.rail / 0.7) * 3}em"></u>` : ''}<i>${Math.ceil(p.powerT)}s</i></em>`);
-    for (const k of ['drone', 'slip', 'overclock', 'magnet', 'echo'] as const) if (p[k] > 0) tags.push(`<em style="--c:${hex(POWERS[k].col)}">${POWERS[k].name}<i>${Math.ceil(p[k])}s</i></em>`);
-    if (p.shield > 0) tags.push(`<em style="--c:${hex(POWERS.shield.col)}">SHIELD<i>${'◆'.repeat(p.shield)}</i></em>`);
-    const html = tags.join('');
-    $('power').style.opacity = html ? '1' : '0';
-    if (html && $('power').innerHTML !== html) $('power').innerHTML = html;
+    const wp = $('weapon');
+    const buffs = (['drone', 'slip', 'overclock', 'magnet', 'echo'] as const).filter(k => p[k] > 0);
+    const any = !!p.power || buffs.length > 0 || p.shield > 0;
+    wp.classList.toggle('on', any);
+    if (p.power) {
+      const d = POWERS[p.power];
+      if (this.wKey !== p.power) { this.wKey = p.power; ($('wicon') as HTMLImageElement).src = icon(p.power); $('wname').textContent = d.name; wp.style.setProperty('--c', hex(d.col)); $('wicon').style.display = ''; }
+      $('wtime').textContent = p.power === 'rail' ? `${Math.ceil(p.powerT)}` : `${Math.ceil(p.powerT)}`;
+      ($('wbar').firstElementChild as HTMLElement).style.transform = `scaleX(${Math.min(1, p.powerT / d.time).toFixed(3)})`;
+      $('wbar').style.display = '';
+    } else if (this.wKey !== '-') { this.wKey = '-'; $('wname').textContent = 'SIDEARM'; $('wtime').textContent = ''; $('wicon').style.display = 'none'; $('wbar').style.display = 'none'; wp.style.removeProperty('--c'); }
+    const sk = buffs.map(k => `${k}${Math.ceil(p[k])}`).join() + (p.shield > 0 ? `shield${p.shield}` : '');
+    if (sk !== this.slotKey) {
+      this.slotKey = sk;
+      $('slots').innerHTML = buffs.map(k => `<em><img src="${icon(k)}" alt=""><i>${Math.ceil(p[k])}</i></em>`).join('') + (p.shield > 0 ? `<em><img src="${icon('shield')}" alt=""><i>${'◆'.repeat(p.shield)}</i></em>` : '');
+    }
     document.body.classList.toggle('slip', p.slip > 0);
     const b = g.boss;
-    $('bossbar').style.opacity = b && !b.dead ? '1' : '0';
+    $('bossbar').style.opacity = b && !b.dead ? '1' : '0'; this.root.classList.toggle('boss', !!b && !b.dead);
     if (b) ($('bossfill') as HTMLElement).style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`;
     // radio typing
     if (this.radioText) {
@@ -81,31 +131,70 @@ export class Hud {
       if (this.radioT <= 0) this.nextLine();
     }
     if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) $('banner').classList.remove('on'); }
+    this.edgeArrows(g);
     this.drawMini(g);
   }
+  private flash(k: 'pulse' | 'surge' | 'roll') { const t = this.tiles[k]; t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash'); }
+  /** 10 small arrows at the screen edge pointing to foes you can't see. */
+  private edgeArrows(g: Game) {
+    const cam = g.cam; let n = 0;
+    if (cam) {
+      const W = innerWidth, H = innerHeight, m = 26;
+      for (const f of g.foes) {
+        if (f.dead || n >= this.arrows.length) continue;
+        this.v.set(f.x, 1, f.z).project(cam);
+        let sx = (this.v.x * 0.5 + 0.5) * W, sy = (-this.v.y * 0.5 + 0.5) * H;
+        if (this.v.z > 1) { sx = W - sx; sy = H - sy; }
+        if (sx > 0 && sx < W && sy > 0 && sy < H && this.v.z < 1) continue;
+        const cx = W / 2, cy = H / 2, dx = sx - cx, dy = sy - cy;
+        const k = Math.min((W / 2 - m) / Math.abs(dx || 1e-6), (H / 2 - m) / Math.abs(dy || 1e-6));
+        const a = this.arrows[n++];
+        a.style.display = ''; a.className = f.type === 'boss' || f.champion ? 'boss' : '';
+        a.style.left = `${cx + dx * k}px`; a.style.top = `${cy + dy * k}px`;
+        a.style.transform = `rotate(${Math.atan2(dy, dx) + Math.PI / 2}rad)`;
+      }
+    }
+    for (let i = n; i < this.arrows.length; i++) this.arrows[i].style.display = 'none';
+  }
   private miniLv: unknown = null; private corr: number[] = [];
+  /** 9 the deck map: thin-line rooms, the route ahead lit, room icons, a red pulse on the locked room. */
   private drawMini(g: Game) {
     const lv = g.level, c = this.miniG, W = this.mini.width, H = this.mini.height;
     c.clearRect(0, 0, W, H);
-    const s = 3.2, px = g.p.x / CELL, pz = g.p.z / CELL;
+    const s = 6.4, px = g.p.x / CELL, pz = g.p.z / CELL, t = performance.now() / 1000;
     c.save(); c.translate(W / 2 - px * s, H / 2 - pz * s);
-    for (const r of lv.rooms) {
-      c.fillStyle = r.cleared ? 'rgba(90,230,200,0.18)' : r.entered ? 'rgba(255,60,90,0.25)' : 'rgba(160,200,210,0.08)';
-      c.strokeStyle = r.cleared ? 'rgba(90,230,200,0.7)' : r.entered ? 'rgba(255,80,110,0.8)' : 'rgba(160,200,210,0.35)';
-      c.fillRect(r.x0 * s, r.z0 * s, r.w * s, r.h * s); c.strokeRect(r.x0 * s + 0.5, r.z0 * s + 0.5, r.w * s - 1, r.h * s - 1);
-    }
     if (this.miniLv !== lv) {
       this.miniLv = lv; this.corr = [];
       for (let i = 0; i < lv.W * lv.H; i++) if (lv.cell[i] === C.FLOOR && !lv.roomAt(((i % lv.W) + 0.5) * CELL, (((i / lv.W) | 0) + 0.5) * CELL)) this.corr.push(i);
     }
-    c.fillStyle = 'rgba(160,200,210,0.15)';
+    c.fillStyle = 'rgba(170,225,212,0.12)';
     for (const i of this.corr) c.fillRect((i % lv.W) * s, ((i / lv.W) | 0) * s, s, s);
-    lv.doors.forEach(d => { c.fillStyle = d.open ? '#5fe0b0' : '#ff4060'; for (const i of d.cells) c.fillRect((i % lv.W) * s, ((i / lv.W) | 0) * s, s, s); });
-    if (!lv.boss) { c.fillStyle = lv.lift.active ? '#40ffd0' : 'rgba(64,255,208,0.35)'; c.beginPath(); c.arc(lv.lift.x / CELL * s, lv.lift.z / CELL * s, 3, 0, 7); c.fill(); }
-    c.fillStyle = '#ff4060';
-    for (const f of g.foes) if (!f.dead) c.fillRect(f.x / CELL * s - 1.5, f.z / CELL * s - 1.5, 3, 3);
+    const next = lv.rooms.find(r => !r.cleared && r.kind !== 'start');
+    c.lineWidth = 1.5;
+    for (const r of lv.rooms) {
+      const x = r.x0 * s, y = r.z0 * s, w = r.w * s, h = r.h * s;
+      const locked = g.waveRoom === r;
+      if (locked) { c.fillStyle = `rgba(255,80,50,${0.16 + 0.14 * Math.sin(t * 7)})`; c.fillRect(x, y, w, h); }
+      c.strokeStyle = locked ? 'rgba(255,110,80,0.95)' : r.cleared ? 'rgba(170,225,212,0.45)' : r === next ? `rgba(235,255,250,${0.65 + 0.3 * Math.sin(t * 3)})` : 'rgba(170,225,212,0.22)';
+      c.setLineDash(r.entered || r === next ? [] : [4, 4]);
+      c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      // room icons
+      const cx = x + w / 2, cy = y + h / 2;
+      c.setLineDash([]); c.strokeStyle = c.fillStyle = r.cleared ? 'rgba(170,225,212,0.5)' : 'rgba(225,245,240,0.8)';
+      if (r.kind === 'lift') { c.beginPath(); c.moveTo(cx - 7, cy + 4); c.lineTo(cx, cy - 4); c.lineTo(cx + 7, cy + 4); c.stroke(); c.beginPath(); c.moveTo(cx - 7, cy + 10); c.lineTo(cx, cy + 2); c.lineTo(cx + 7, cy + 10); c.stroke(); }
+      else if (r.kind === 'boss') { c.beginPath(); c.moveTo(cx, cy - 9); c.lineTo(cx + 9, cy); c.lineTo(cx, cy + 9); c.lineTo(cx - 9, cy); c.closePath(); c.stroke(); }
+      else if (r.kind === 'fight' && !r.cleared) { c.beginPath(); c.moveTo(cx - 5, cy - 5); c.lineTo(cx + 5, cy + 5); c.moveTo(cx + 5, cy - 5); c.lineTo(cx - 5, cy + 5); c.stroke(); }
+    }
+    c.setLineDash([]);
+    lv.doors.forEach(d => { c.fillStyle = d.open ? 'rgba(170,240,220,0.8)' : '#ff6a4a'; for (const i of d.cells) c.fillRect((i % lv.W) * s, ((i / lv.W) | 0) * s, s, s); });
+    if (!lv.boss && lv.lift.active) { c.strokeStyle = `rgba(255,208,96,${0.6 + 0.4 * Math.sin(t * 6)})`; c.beginPath(); c.arc(lv.lift.x / CELL * s, lv.lift.z / CELL * s, 7, 0, 7); c.stroke(); }
+    c.fillStyle = '#ff6a4a';
+    for (const f of g.foes) if (!f.dead) c.fillRect(f.x / CELL * s - 2.5, f.z / CELL * s - 2.5, 5, 5);
     c.restore();
-    c.fillStyle = '#ffe070'; c.beginPath(); c.arc(W / 2, H / 2, 3, 0, 7); c.fill();
+    // the courier: a small arrow along the aim
+    c.save(); c.translate(W / 2, H / 2); c.rotate(-g.p.aimYaw + Math.PI);
+    c.fillStyle = '#ffd060'; c.beginPath(); c.moveTo(0, -7); c.lineTo(5, 5); c.lineTo(0, 2); c.lineTo(-5, 5); c.closePath(); c.fill();
+    c.restore();
   }
 }
 

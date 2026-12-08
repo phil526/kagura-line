@@ -11,11 +11,10 @@ import { setAniso } from './render/textures';
 import { audio, type SongName } from './audio/audio';
 import { ARCADE, XBOX, claimController, goToArcade } from './platform';
 import { TOTAL_FLOORS, zoneOf } from './zones';
-import { skinButtons } from './buttons';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.3.2';
+const VERSION = '0.4.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -52,7 +51,6 @@ function resize() {
 window.addEventListener('resize', resize);
 
 // ------------------------------------------------------------------ game objects
-skinButtons();
 const input = new Input(canvas, $('touch'));
 input.setDpad(save.dpad);
 const hud = new Hud();
@@ -243,7 +241,12 @@ function frame(now: number) {
     // a resize clears the canvas, so do it right before drawing, never after (it flashed a black frame)
     if (needResize) { needResize = false; resize(); }
     post.render(game.scene, camera, now / 1000);
-    if (screen === 'play' || screen === 'lift') hud.update(dt, game);
+    if (screen === 'play' || screen === 'lift') {
+      // which hints the HUD shows: keys, pad buttons, or none on touch (the hex pads carry them)
+      const dev = input.padUsed || XBOX ? 'dev-pad' : input.touchUsed || (input.touchDevice && !input.mouseActive) ? 'dev-touch' : 'dev-kb';
+      if (!document.body.classList.contains(dev)) { document.body.classList.remove('dev-pad', 'dev-touch', 'dev-kb'); document.body.classList.add(dev); }
+      hud.update(dt, game);
+    }
   }
   // keep frame rate up on slow machines
   if (fpsAvg < 40 && pixelScale > 0.6) { lowFor += dt; if (lowFor > 3) { pixelScale -= 0.15; lowFor = 0; needResize = true; } } else lowFor = 0;

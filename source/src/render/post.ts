@@ -28,7 +28,9 @@ void main(){
   // grade (in screen space)
   c = uLift + c * uGain;
   float l = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(l), c, uSat);
+  // the grade dulls the world but not the drawn effects: strongly coloured pixels (flame, cracks, blood) keep their colour
+  float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+  c = mix(vec3(l), c, mix(uSat, 1.0, smoothstep(0.22, 0.5, chroma)));
   // vignette
   c *= 1.0 - smoothstep(0.18, 0.75, r2 * 1.6) * 0.55;
   // red edges when hurt
@@ -61,7 +63,7 @@ export class Post {
   hurt = 0;
   /** bloom on (high quality); strength 0..1 */
   bloom = true;
-  bloomStrength = 0.55;
+  bloomStrength = 0.3;
   private bA: THREE.WebGLRenderTarget;
   private bB: THREE.WebGLRenderTarget;
   private bright: THREE.ShaderMaterial;
