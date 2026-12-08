@@ -246,11 +246,20 @@ export class Input {
     if (has('KeyJ') || has('ControlLeft')) inp.fire = true;
     return inp;
   }
+  private lastTouchAim: [number, number] | null = null;
   private touch(): PlayerInput {
     const inp = blank();
-    const [mx, mz] = this.touchVec(this.moveStick), [ax, az] = this.touchVec(this.aimStick);
-    inp.mx = mx; inp.mz = mz; inp.ax = ax; inp.az = az; inp.aimed = Math.hypot(ax, az) > 0.2;
-    inp.fire = !!this.aimStick;
+    const [mx, mz] = this.touchVec(this.moveStick);
+    inp.mx = mx; inp.mz = mz;
+    // 0.4.1 (Philip's iPad video: the gun swung to enemies instead of following his thumb): the aim stick never
+    // hands over to auto-aim. A tiny push already aims, and a thumb resting in the middle keeps the last direction.
+    const a = this.aimStick;
+    if (a) {
+      const dx = a.x - a.ox, dy = a.y - a.oy, l = Math.hypot(dx, dy);
+      if (l > 5) this.lastTouchAim = [dx / l, dy / l];
+      if (this.lastTouchAim) { inp.ax = this.lastTouchAim[0]; inp.az = this.lastTouchAim[1]; inp.aimed = true; }
+    }
+    inp.fire = !!a;
     inp.roll = this.tBtn.roll; inp.pulse = this.tBtn.pulse; inp.surge = this.tBtn.surge;
     return inp;
   }
@@ -266,7 +275,7 @@ export class Input {
     let inp = this.merge(this.keyboard(), this.touch());
     for (const p of this.pads()) inp = this.merge(inp, this.padInput(p));
     // Firing with no aim given (fire key, touch tap, trigger): aim at the nearest foe.
-    if (!inp.aimed) {
+    if (!inp.aimed && !this.aimStick) {
       const f = this.nearestFoe();
       if (f && (inp.fire || !this.mouseActive)) { inp.ax = f[0]; inp.az = f[1]; inp.aimMode = 'w'; }
       else if (Math.hypot(inp.mx, inp.mz) > 0.2) { const l = Math.hypot(inp.mx, inp.mz); inp.ax = inp.mx / l; inp.az = inp.mz / l; inp.aimMode = 'w'; }
