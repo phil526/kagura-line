@@ -15,6 +15,7 @@ import { blob, glow as glowTex } from './render/textures';
 import { audio } from './audio/audio';
 import { DEATH_RADIO, FLOOR_RADIO } from './story';
 import { POWERS, pickPower, type PowerKind, type WeaponPower } from './powers';
+import { Arsenal, CREDIT, WEAPONS, type Loadout, type WeaponId } from './weapons';
 /** 0.8.3 (Philip picked idea 4: a bigger, more heroic shape from above): was 1.25. */
 const HERO_SCALE = 1.5;
 const _v = new THREE.Vector3(), _m = new THREE.Vector3();
@@ -46,7 +47,7 @@ interface Cable { x0: number; x1: number; z: number; room: Room; t: number; obj:
 const CABLE_PERIOD = 3.4, CABLE_LIVE = 1.0, CABLE_WARN = 0.8;
 const MINI_NAMES: Record<string, string> = { docks: 'BOLLARD · DOCK LOADER', transit: 'TURNSTILE · CROWD WARDEN', servers: 'CACHE · STACK SENTINEL' };
 interface Round { x: number; z: number; vx: number; vz: number; r: number; dmg: number; life: number; col: number; pierce: number; big: boolean; hit?: Set<Foe>; accel?: number; turn?: number; bounce?: number; arc?: boolean; home?: boolean; y?: number }
-interface Pickup { x: number; z: number; kind: PowerKind; t: number; obj: THREE.Object3D }
+interface Pickup { x: number; z: number; kind: PowerKind | 'ammo'; t: number; obj: THREE.Object3D }
 interface Spawn { x: number; z: number; type: FoeType; t: number; champion: boolean; mini?: string }
 
 const MELEE_T = 0.26, COOL_LO = 0.62, COOL_HI = 0.86;
@@ -93,7 +94,10 @@ export class Game {
   hero: Rig; heroShadow: THREE.Mesh; heroContact: THREE.Mesh;
   p = { x: 0, z: 0, vx: 0, vz: 0, hp: 100, maxHp: 100, aimYaw: 0, shotYaw: 0, moveYaw: 0, roll: 0, rollCd: 0, rx: 0, rz: 0, inv: 0, fireCd: 0, pulseCd: 0, surge: 0, dead: 0, recoil: 0, power: '' as '' | WeaponPower, powerT: 0, hurtT: 0,
     drone: 0, shield: 0, slip: 0, overclock: 0, magnet: 0, echo: 0, rail: 0, pulseMax: 7,
-    heat: 0, hot: 0, focus: 0, cooled: 0, meleeCd: 0, meleeT: 0, meleeYaw: 0, dodged: false, marked: 0, firing: false };
+    heat: 0, hot: 0, focus: 0, cooled: 0, meleeCd: 0, meleeT: 0, meleeYaw: 0, dodged: false, marked: 0, firing: false, useHeavy: false, swapHeld: false };
+  /** 0.9.0: wallet + heavy weapon (main.ts points this at the save). */
+  load: Loadout = { credits: 0, owned: [], heavy: '', ammo: {} };
+  arsenal: Arsenal;
   private droneObj: THREE.Group | null = null; private droneCd = 0; private shieldObj: THREE.Mesh | null = null;
   private echoes: { x: number; z: number; t: number; obj: THREE.Object3D }[] = [];
   foes: Foe[] = [];
@@ -131,6 +135,7 @@ export class Game {
 
   constructor(public ev: GameEvents, public quality: 'high' | 'low') {
     this.fx = new Fx(this.scene);
+    this.arsenal = new Arsenal(this);
     this.warn = new Warnings(this.scene);
     this.heatArc = makeHeatArc(); this.scene.add(this.heatArc);
     this.amb = new THREE.AmbientLight(0xffffff, 1); this.scene.add(this.amb);
@@ -174,7 +179,7 @@ export class Game {
     for (const pk of this.pickups) this.scene.remove(pk.obj);
     for (const e of this.echoes) this.scene.remove(e.obj); this.echoes = [];
     this.foes = []; this.rounds = []; this.myRounds = []; this.pickups = []; this.spawns = []; this.waves = []; this.waveRoom = null; this.boss = null;
-    this.fx.clear();
+    this.fx.clear(); this.arsenal.clear();
     for (const c of this.cables) this.scene.remove(c.obj);
     this.cables = []; this.mini = null; this.callouts = []; this.hitstop = 0;
     Object.assign(this.p, { heat: 0, hot: 0, focus: 0, cooled: 0, meleeCd: 0, meleeT: 0, marked: 0 });
@@ -231,6 +236,7 @@ export class Game {
     this.updateRounds(dt);
     this.updateCables(dt);
     this.updatePickups(dt);
+    this.arsenal.update(dt);
     this.alarm += ((this.waveRoom ? 1 : 0) - this.alarm) * Math.min(1, dt * 3);
     this.updateLights();
     this.view.update(dt, this.time, this.alarm);
@@ -275,7 +281,7 @@ export class Game {
   cam!: THREE.Camera;
 
   // ------------------------------------------------------------------ player
-  private moveCircle(x: number, z: number, dx: number, dz: number, r: number): [number, number] {
+  moveCircle(x: number, z: number, dx: number, dz: number, r: number): [number, number] {
     const lv = this.level;
     const test = (px: number, pz: number) => {
       for (let a = 0; a < 8; a++) { const ang = (a / 8) * Math.PI * 2; if (lv.solid(px + Math.cos(ang) * r, pz + Math.sin(ang) * r)) return true; }
@@ -317,8 +323,17 @@ export class Game {
       audio.play('roll');
       if (p.echo > 0) this.dropEcho(p.x, p.z);
     }
+    // 0.9.0: swap between the carbine and the heavy weapon
+    if (inp.swap && !p.swapHeld) {
+      const ar = this.arsenal;
+      if (!ar.id) this.say('NO HEAVY WEAPON · BUY ONE IN THE ARMOURY', '#ffa060', p.x, p.z, 1.2);
+      else if (!p.useHeavy && ar.ammo <= 0) this.say(`${WEAPONS[ar.id].unit} EMPTY`, '#ffa060');
+      else { p.useHeavy = !p.useHeavy; this.say(p.useHeavy ? WEAPONS[ar.id].name : 'CARBINE', p.useHeavy ? '#bff4ff' : '#ffd060', p.x, p.z, 0.4); audio.play('clack', 1, 0.7); audio.play('servo', 0.3, 1.4); }
+    }
+    p.swapHeld = inp.swap;
     let vx: number, vz: number;
     if (p.roll > 0) { p.roll -= dt; vx = p.rx * 13; vz = p.rz * 13; }
+    else if (this.arsenal.dash > 0) { vx = this.arsenal.dashX * 16; vz = this.arsenal.dashZ * 16; }
     else { const sp = 6.4; p.vx += (inp.mx * sp - p.vx) * Math.min(1, dt * 14); p.vz += (inp.mz * sp - p.vz) * Math.min(1, dt * 14); vx = p.vx; vz = p.vz; }
     [p.x, p.z] = this.moveCircle(p.x, p.z, vx * dt, vz * dt, 0.42);
     if (inp.pulse && p.pulseCd <= 0) this.pulse();
@@ -331,13 +346,16 @@ export class Game {
     // fire: after the pose, so the shot leaves this frame's muzzle along this frame's aim
     { const m = this.hero.muzzle.getWorldPosition(_m); this.gunY = m.y; p.shotYaw = this.shotYaw(m); }
     // 0.6.0 (idea 7): firing with a machine right on top of him swings the carbine's stock instead
-    if (inp.fire && p.roll <= 0 && p.meleeCd <= 0 && p.meleeT <= 0) { const t = this.meleeTarget(); if (t) this.melee(t); }
-    if (p.power === 'rail') {
+    const heavy = this.arsenal.active;
+    if (heavy) this.arsenal.fire(dt, inp.fire, this.aimDist(inp));
+    else if (inp.fire && p.roll <= 0 && p.meleeCd <= 0 && p.meleeT <= 0) { const t = this.meleeTarget(); if (t) this.melee(t); }
+    if (heavy) { /* the heavy weapon fired above */ }
+    else if (p.power === 'rail') {
       if (inp.fire && p.roll <= 0) { p.rail += dt; if (p.rail >= 0.7) this.fireRail(); }
       else p.rail = Math.max(0, p.rail - dt * 2);
     } else if (inp.fire && p.roll <= 0 && p.fireCd <= 0 && p.hot <= 0 && p.meleeT <= 0) this.fire();
     // 0.6.0 (idea 4): the carbine heats as it fires; let go in the marked band for an instant cool-down
-    const firing = inp.fire && p.roll <= 0 && p.power !== 'rail';
+    const firing = inp.fire && p.roll <= 0 && p.power !== 'rail' && !heavy;
     if (p.hot > 0) {
       p.hot -= dt; p.heat = Math.max(0, p.heat - dt * 0.85);
       if (Math.random() < dt * 16) { const m = this.hero.muzzle.getWorldPosition(_m); this.fx.puff(m.x, m.y + 0.1, m.z, 0.35); }
@@ -405,6 +423,11 @@ export class Game {
   }
   /** The shot's own heading from the muzzle: on screen the round runs exactly the way the stick points,
    *  or straight through the cursor. Falls back to the body's aim when the target is too close to the gun. */
+  /** How far ahead to lob a charge: to the cursor with the mouse, else 7.5 m. */
+  private aimDist(inp: PlayerInput): number {
+    if (inp.aimMode === 'p') { const h = this.screenToPlane(inp.px, inp.py, 0); if (h) return Math.hypot(h.x - this.p.x, h.z - this.p.z); }
+    return 7.5;
+  }
   private shotYaw(m: THREE.Vector3): number {
     const p = this.p, inp = this.lastInp;
     if (!this.cam || !inp || inp.aimMode === 'w') return p.aimYaw;
@@ -696,6 +719,7 @@ export class Game {
     if (r.kind === 'lift') { this.level.lift.active = true; this.ev.radio(['Deck is clear. The lift is live: step on the pad.']); this.ev.banner('LIFT LIVE', 'STEP ON THE PAD'); }
     else if (r.kind !== 'boss') { const lines = ['Room clear. Door is open, keep climbing.', 'Clear. Next door is unlocked.', 'Quiet again. Move up.', 'That is all of them. Door open.']; this.ev.radio([lines[Math.floor(Math.random() * lines.length)]]); }
     this.score += 250;
+    this.arsenal.spill(this.p.x, this.p.z + 1.5, r.kind === 'lift' ? 35 : 10);
   }
 
   private updateSpawns(dt: number) {
@@ -1146,6 +1170,8 @@ export class Game {
       this.drop(f.x + 1, f.z, pickPower()); this.drop(f.x - 1, f.z, 'hp');
     }
     const d = DEFS[f.type];
+    // 0.9.0: machines spill credits for the Armoury (champions x3, deck foremen +40)
+    this.arsenal.spill(f.x, f.z, (CREDIT[f.type] ?? 2) * (f.champion ? 3 : 1) + (f.mini ? 40 : 0));
     this.chain++; this.chainT = 3;
     this.score += d.score * (f.champion ? 3 : 1) * Math.min(10, this.chain);
     this.p.surge = Math.min(100, this.p.surge + d.surge * (1 + this.chain * 0.1) * (f.champion ? 2 : 1));
@@ -1157,6 +1183,8 @@ export class Game {
     if (f.type === 'hauler') this.blast(f.x, f.z, 3.5, 60, f);
     // drops
     const roll = Math.random();
+    const ar = this.arsenal, low = !!ar.id && ar.ammo < WEAPONS[ar.id as WeaponId].max * 0.6;
+    if (ar.id && (f.champion || f.mini || (low && Math.random() < 0.07))) this.drop(f.x + 0.8, f.z + 0.5, 'ammo');
     if (f.champion || (f.type === 'hauler' && roll < 0.5)) this.drop(f.x, f.z, pickPower());
     else if (roll < 0.09 && this.p.hp < this.p.maxHp) this.drop(f.x, f.z, 'hp');
     else if (roll < 0.13) this.drop(f.x, f.z, pickPower());
@@ -1172,9 +1200,9 @@ export class Game {
 
   private drop(x: number, z: number, kind: Pickup['kind']) {
     const g = new THREE.Group();
-    const col = kind === 'hp' ? 0x40ff80 : POWERS[kind].col;
-    // gun mods are diamonds, buffs are round gems, health is a cross
-    const geo = kind === 'hp' ? new THREE.BoxGeometry(0.22, 0.6, 0.22) : POWERS[kind].weapon ? new THREE.OctahedronGeometry(0.32) : new THREE.IcosahedronGeometry(0.3, 0);
+    const col = kind === 'hp' ? 0x40ff80 : kind === 'ammo' ? 0xffc848 : POWERS[kind].col;
+    // gun mods are diamonds, buffs are round gems, health is a cross, heavy ammo is a crate
+    const geo = kind === 'hp' ? new THREE.BoxGeometry(0.22, 0.6, 0.22) : kind === 'ammo' ? new THREE.BoxGeometry(0.5, 0.34, 0.34) : POWERS[kind].weapon ? new THREE.OctahedronGeometry(0.32) : new THREE.IcosahedronGeometry(0.3, 0);
     const gem = new THREE.Mesh(geo, toon(col, col & 0x7f7f7f));
     if (kind === 'hp') gem.add(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.22), gem.material as THREE.Material));
     gem.position.y = 0.8; g.add(gem);
@@ -1197,6 +1225,10 @@ export class Game {
       }
       if (Math.hypot(p.x - k.x, p.z - k.z) < 1.1 && p.dead === 0) {
         if (k.kind === 'hp') { p.hp = Math.min(p.maxHp, p.hp + 30); this.ev.banner('+30 HEALTH', ''); }
+        else if (k.kind === 'ammo') {
+          const ar = this.arsenal;
+          if (ar.id) { const d = WEAPONS[ar.id]; ar.ammo = Math.min(d.max, ar.ammo + Math.ceil(d.max * 0.5)); this.say(`+${d.unit}`, '#ffc848'); }
+        }
         else {
           const d = POWERS[k.kind];
           if (d.weapon) { p.power = k.kind as WeaponPower; p.powerT = d.time; p.rail = 0; }
@@ -1206,14 +1238,14 @@ export class Game {
           this.fx.ring(p.x, p.z, 2.2, d.col, 0.35);
         }
         audio.play('pickup');
-        if (k.kind !== 'hp') { const sfx: Partial<Record<string, string>> = { drone: 'drone', shield: 'shieldOn', slip: 'slip', overclock: 'overclock', rail: 'charge' }; const n = sfx[k.kind]; if (n) setTimeout(() => audio.play(n, 0.8), 120); }
+        if (k.kind !== 'hp' && k.kind !== 'ammo') { const sfx: Partial<Record<string, string>> = { drone: 'drone', shield: 'shieldOn', slip: 'slip', overclock: 'overclock', rail: 'charge' }; const n = sfx[k.kind]; if (n) setTimeout(() => audio.play(n, 0.8), 120); }
         this.scene.remove(k.obj); this.pickups.splice(i, 1);
       } else if (k.t <= 0) { this.scene.remove(k.obj); this.pickups.splice(i, 1); }
     }
   }
 
   // ------------------------------------------------------------------ rounds
-  private hitProp(pr: Prop, dmg: number) {
+  hitProp(pr: Prop, dmg: number) {
     if (pr.dead || pr.kind === 'long') return;
     pr.hp -= dmg;
     if (pr.hp > 0) {
@@ -1511,6 +1543,8 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ 0.5.2 flashes and the light on the courier
+  /** A short light flash at a point (heavy weapons). */
+  flashAt(x: number, z: number, col: number, i: number) { flashes.push({ x, y: 1.6, z, col, i, d: 8, life: 0.08, boom: false }); }
   private updateFlashes(dt: number) {
     // the newest booms take the lights first, then muzzle flashes; a flash fades over its life
     while (flashes.length) {
