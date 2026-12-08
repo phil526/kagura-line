@@ -35,6 +35,9 @@ export class Hud {
     this.inkOn = true; c.style.opacity = '1';
     const x2 = c.getContext('2d')!, k = ink.t / ink.life, [sx, sy] = g.screenOf(ink.x, 1.2, ink.z), cx = sx / 2, cy = sy / 2;
     x2.clearRect(0, 0, W, H);
+    // 0.8.0 (VFX ideas 6 and 8): a single frame of light (Surge), or the anime impact frame: white, then black (a ring breaks)
+    if (ink.kind === 'light') { x2.globalAlpha = 0.55 * (1 - k); x2.fillStyle = ink.col; x2.fillRect(0, 0, W, H); x2.globalAlpha = 1; return; }
+    if (ink.kind === 'frame') { x2.globalAlpha = k < 0.45 ? 0.8 : 0.85 * (1 - (k - 0.45) / 0.55); x2.fillStyle = k < 0.45 ? '#ffffff' : '#05060a'; x2.fillRect(0, 0, W, H); x2.globalAlpha = 1; return; }
     // the colour flash, strongest at once and gone by half way
     x2.globalAlpha = Math.max(0, 0.22 * (1 - k * 2)); x2.fillStyle = ink.col; x2.fillRect(0, 0, W, H);
     // dark ink wedges from just outside the action to past the frame edge

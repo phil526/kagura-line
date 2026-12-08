@@ -30,6 +30,7 @@ const DEFS: Record<FoeType, FoeDef> = {
 const ROUND_COL = { pink: 0xff7a4a, amber: 0xffa030, violet: 0xb49cff, cyan: 0x40e8ff, red: 0xff3030 };
 
 export interface Foe {
+  sndT?: number;
   type: FoeType; x: number; z: number; vx: number; vz: number; yaw: number;
   hp: number; maxHp: number; r: number; rig: FoeRig; room: Room | null;
   t: number; cd: number; state: string; st: number; stun: number; flash: number;
@@ -111,9 +112,13 @@ export class Game {
   alarm = 0;
   // 0.6.0 combat
   hitstop = 0;
+  stepT = 0; heartT = 0; breathT = 0; rotorK = 0;
+  // 0.8.0 VFX: screen feedback (idea 9) read by main.ts, smoulder spots (idea 10), dock lightning (idea 7)
+  split = 0; zoomK = 0; smoulders: { x: number; z: number; t: number }[] = [];
+  boltT = 8; flash = -1; private keyBase = 1; private bgBase = new THREE.Color(); private boltX = 0; surgeBoltT = 0;
   callouts: { text: string; col: string; x: number; z: number; t: number }[] = [];
   /** 0.7.0 (VFX idea 9): an ink-splash frame (dark speed lines from the hero and a colour flash), drawn by ui.ts. */
-  ink: { col: string; t: number; life: number; x: number; z: number } | null = null;
+  ink: { col: string; t: number; life: number; x: number; z: number; kind?: 'frame' | 'light' } | null = null;
   private calloutLast: Record<string, number> = {};
   warns: Warn[] = []; warn: Warnings;
   cables: Cable[] = [];
@@ -137,7 +142,13 @@ export class Game {
     this.heroContact = this.shadow(0.95); this.heroContact.position.y = 0.045;   // 0.5.1: dark core right under the boots
     this.hfx = new HeroFx(this.scene, this.hero);
     this.amb2 = new Ambient(this.scene);
-    this.amb2.fx = this.fx; this.fx.onBoom = (x, z, size) => this.amb2.blast(x, z, size);
+    this.amb2.fx = this.fx; this.fx.onBoom = (x, z, size) => { this.amb2.blast(x, z, size); this.boomTail(x, z, size); };
+    // 0.8.0 sound (idea 5): sounds sit where they happen on screen
+    audio.locate = (x, z) => {
+      const [sx, sy] = this.toScreen(x, 1, z), W = window.innerWidth, H = window.innerHeight;
+      const ox = Math.max(0, -sx, sx - W) / W, oy = Math.max(0, -sy, sy - H) / H;
+      return [Math.max(-1, Math.min(1, (sx / W) * 2 - 1)), Math.min(1, (ox + oy) * 1.6)];
+    };
     if (quality === 'high') {
       // real shadows from a key light that follows the hero (characters and props cast, floors and walls take them)
       this.key.castShadow = true;
@@ -168,6 +179,7 @@ export class Game {
     this.floor = n;
     const z = zoneOf(n);
     this.zone = z.zone;
+    audio.setZone(z.boss ? 'crown' : z.zone.key); audio.drumsOn(false); audio.hush();
     this.level = new Level(z.zone, 1000 + n * 7919 + Math.floor(Math.random() * 100000), z.boss, n);
     this.view = new LevelView(this.level);
     this.scene.add(this.view.group);
@@ -179,7 +191,10 @@ export class Game {
     this.scene.background = new THREE.Color(...z.zone.fog).multiplyScalar(0.4);
     const climb = n / 6; // 0 at the docks .. 1 at the Crown
     this.amb.color.setRGB(...z.zone.ambient); this.amb.intensity = 0.62 + climb * 0.4;
-    this.key.color.setRGB(...z.zone.keyLight); this.key.intensity = 0.75 + climb * 0.5;
+    this.key.color.setRGB(...z.zone.keyLight); this.key.intensity = 0.75 + climb * 0.5; this.keyBase = this.key.intensity;
+    this.bgBase.copy(this.scene.background as THREE.Color); this.smoulders = []; this.flash = -1; this.boltT = 4 + Math.random() * 6;
+    { const zk = z.zone.key, pud = this.view.decor.puddles;
+      this.fx.wetAt = (x, zz) => Math.max(zk === 'docks' ? 0.8 : zk === 'transit' ? 0.3 : 0, pud.some(q => Math.hypot(q.x - x, q.z - zz) < q.r + 0.5) ? 1 : 0); }
     this.lampK = 1.15 - climb * 0.3;
     Object.assign(this.p, { x: this.level.start.x, z: this.level.start.z, vx: 0, vz: 0, roll: 0, rollCd: 0, inv: 1.5, dead: 0, aimYaw: Math.PI, moveYaw: Math.PI });
     if (!keepHp) this.p.hp = this.p.maxHp; else this.p.hp = Math.min(this.p.maxHp, this.p.hp + 40);
@@ -227,12 +242,15 @@ export class Game {
     if (p0.marked > 0) this.warns.push({ kind: 'ring', x: p0.x, z: p0.z, r: 1.0, k: 0.9, col: 0xff3020 });
     this.warn.draw(this.warns, this.time);
     this.updateHeatArc();
+    this.updateSound(raw);
+    this.updateVfx(dt, raw);
     const p = this.p;
     let laser = 0; while (laser < 9 && !this.level.blocksShot(p.x + Math.sin(p.shotYaw) * laser, p.z + Math.cos(p.shotYaw) * laser)) laser += 0.5;
     this.hfx.update(dt, this.time, p, Math.hypot(p.vx, p.vz), Math.max(0, laser - 0.8), this.hero.root.visible);
     this.amb2.update(dt, this.time, this.cam, p.x, p.z, p.roll > 0 ? 0 : Math.hypot(p.vx, p.vz), p.moveYaw);
     // the key light (and its shadow box) follows the hero
-    this.key.position.set(p.x - 6, 20, p.z + 8); this.key.target.position.set(p.x, 0, p.z);
+    if (this.flash < 0) this.key.position.set(p.x - 6, 20, p.z + 8);
+    this.key.target.position.set(p.x, 0, p.z);
     // low health: the jacket sparks and smokes
     if (p.dead === 0 && p.hp < p.maxHp * 0.3 && Math.random() < dt * 6) { this.fx.sparksAt(p.x, 1.4, p.z, 2, 0xffa040, 3); if (Math.random() < 0.4) this.fx.puff(p.x, 1.6, p.z, 0.5); }
     this.updateFlashes(dt);
@@ -325,9 +343,28 @@ export class Game {
     } else if (!firing) p.heat = Math.max(0, p.heat - dt * 0.55);
     if (p.firing && !firing && p.hot <= 0 && p.heat >= COOL_LO && p.heat <= COOL_HI) {
       p.heat = 0; p.cooled = 2.2;
-      this.say('COOLED', '#7fe8ff'); this.fx.ring(p.x, p.z, 1.6, 0x80e8ff, 0.3); audio.play('chime', 0.7, 1.3);
+      this.say('COOLED', '#7fe8ff'); this.fx.ring(p.x, p.z, 1.6, 0x80e8ff, 0.3); audio.play('cool'); audio.play('hiss', 0.35, 1.6);
     }
     p.firing = firing;
+    // 0.8.0 sound (idea 2): the carbine whines as it heats; (8) footsteps by surface; (9) heartbeat and breath when low
+    audio.tone('whine', p.hot > 0 ? 0 : Math.max(0, p.heat - 0.4) * (firing ? 0.11 : 0.05), 500 + 1500 * p.heat);
+    const stride = Math.hypot(vx, vz);
+    if (p.roll <= 0 && stride > 2) {
+      this.stepT -= dt * stride / 6.4;
+      if (this.stepT <= 0) {
+        this.stepT = 0.31; const k = this.zone.key, r2 = 0.9 + Math.random() * 0.2, pan = (Math.random() - 0.5) * 0.2;
+        if (k === 'docks') { audio.play('stepWet', 1, r2, pan); audio.play('step', 0.6, r2, pan); }
+        else if (k === 'servers') { audio.play('stepMetal', 1, r2, pan); audio.play('step', 0.4, r2, pan); }
+        else audio.play('step', 1, r2, pan);
+      }
+    }
+    const hpK = p.hp / p.maxHp;
+    if (hpK < 0.35) {
+      this.heartT -= dt;
+      if (this.heartT <= 0) { this.heartT = 0.5 + hpK * 1.6; audio.play('heart', 0.6 + (0.35 - hpK) * 1.6); }
+      this.breathT -= dt;
+      if (hpK < 0.25 && this.breathT <= 0) { this.breathT = 2.2 + Math.random() * 0.8; audio.play('breath', 1, 0.95 + Math.random() * 0.1); }
+    }
     // blink while invulnerable after a hit
     this.hero.root.visible = !(p.hurtT > 0 && Math.floor(this.time * 20) % 2 === 0);
   }
@@ -388,7 +425,7 @@ export class Game {
     const rate = p.power === 'rapid' ? 0.065 : 0.115;
     p.fireCd = rate; p.recoil = 1;
     p.heat += p.power === 'rapid' ? 0.016 : p.power === 'spread' ? 0.03 : 0.024;
-    if (p.heat >= 1) { p.heat = 1; p.hot = 1.1; this.say('OVERHEAT', '#ffa060'); audio.play('skid', 0.9, 0.7); audio.play('clank', 0.5, 0.6); }
+    if (p.heat >= 1) { p.heat = 1; p.hot = 1.1; this.say('OVERHEAT', '#ffa060'); audio.play('hiss'); audio.play('clank', 0.5, 0.6); }
     const boost = (p.focus > 0 ? 1.6 : 1) * (p.cooled > 0 ? 1.3 : 1);
     const m = new THREE.Vector3(); this.hero.muzzle.getWorldPosition(m);
     const angs = p.power === 'spread' ? [-0.18, 0, 0.18] : [(Math.random() - 0.5) * 0.04];
@@ -402,8 +439,13 @@ export class Game {
         bounce: pw === 'ricochet' ? 2 : 0, arc: pw === 'arc', home: pw === 'homing' });
     }
     this.fx.muzzle(m.x, m.y, m.z, 0xffd060, p.shotYaw);
-    if (Math.random() < 0.25) setTimeout(() => audio.play('shells', 0.5, 1 + Math.random() * 0.3), 250);
+    // 0.8.0 (VFX idea 5): each power-up fires with its own look
+    if (p.power === 'spread') this.fx.fan(m.x, m.y, m.z, p.shotYaw);
+    else if (p.power === 'pierce') this.fx.ricochet(m.x, m.y, m.z, Math.sin(p.shotYaw), Math.cos(p.shotYaw), 2, 0x80f0ff, 12);
+    // 0.8.0 sound (ideas 1 and 8): crack + bolt clack ringing in the zone's room, then brass tinkling on the deck
     audio.play(p.power === 'pierce' ? 'shotBig' : 'shot');
+    audio.play('clack', p.power === 'rapid' ? 0.6 : 1, 0.92 + Math.random() * 0.16);
+    if (Math.random() < 0.4) audio.play('shells', 0.45, 0.9 + Math.random() * 0.4, (Math.random() - 0.5) * 0.4, { delay: 0.22 + Math.random() * 0.12, verb: 0.1 });
   }
 
   /** Rail Charge: a held charge lets go as one beam through everything in a line. */
@@ -422,6 +464,10 @@ export class Game {
     this.fx.bolt(m.x, m.y, m.z, ex, m.y, ez); this.fx.bolt(m.x, m.y, m.z, ex, m.y, ez);
     this.fx.sparksAt(ex, 1.1, ez, 10, 0xe8f8ff, 6); this.fx.muzzle(m.x, m.y, m.z);
     this.amb2.mark(0, ex, ez, 1.2);
+    // 0.8.0 (VFX idea 5): the air along the beam bends for a moment
+    for (let k = 1; k <= 3; k++) this.fx.waves.push({ x: m.x + dx * len * k / 4, z: m.z + dz * len * k / 4, t: 0, life: 0.5, size: 1.4, shim: true });
+    this.fx.waves.push({ x: m.x + dx * 0.8, z: m.z + dz * 0.8, t: 0, life: 0.3, size: 2.4, shim: false });
+    this.split = Math.max(this.split, 0.5);
     audio.play('rail');
   }
 
@@ -495,6 +541,9 @@ export class Game {
     this.hfx.pulse();
     this.fx.ring(p.x, p.z, 6.5, 0x80f0ff, 0.45);
     this.fx.ring(p.x, p.z, 3.5, 0xffffff, 0.3);
+    // 0.8.0 (VFX idea 6): the Pulse ripples the picture outward as it goes
+    this.fx.waves.push({ x: p.x, z: p.z, t: 0, life: 0.55, size: 7.5, shim: false }); this.fx.waves.push({ x: p.x, z: p.z, t: -0.12, life: 0.6, size: 6, shim: false });
+    this.fx.ripple(p.x, p.z, 6.5, 0x80f0ff);
     this.rounds = this.rounds.filter(b => { const k = Math.hypot(b.x - p.x, b.z - p.z) > 6.5; if (!k) this.fx.sparksAt(b.x, 1, b.z, 1, 0x80f0ff, 2); return k; });
     for (const f of this.foes) {
       if (f.dead) continue;
@@ -514,7 +563,8 @@ export class Game {
     const over = this.chain >= 5;
     p.surge = 0; this.slow = over ? 0.9 : 0.6; this.shake = 1;
     audio.play('surge');
-    this.hfx.surge();
+    this.hfx.surge(); this.surgeBoltT = 2.4;
+    if (!over) this.ink = { col: '#d8ecff', t: 0, life: 0.09, x: p.x, z: p.z, kind: 'light' };
     this.fx.ring(p.x, p.z, 16, 0xffb040, 0.8); this.fx.ring(p.x, p.z, 9, 0xffffff, 0.5);
     for (const b of this.rounds) this.fx.sparksAt(b.x, 1, b.z, 1, 0xffd070, 2);
     this.rounds = [];
@@ -546,7 +596,7 @@ export class Game {
     this.shake = Math.max(this.shake, 0.5);
     audio.play('hurt');
     this.fx.sparksAt(p.x, 1.2, p.z, 8, 0xff4040, 5);
-    this.onHurt?.(dmg);
+    this.onHurt?.(dmg); this.split = Math.max(this.split, 1);
     if (p.hp <= 0) { p.hp = 0; p.dead = 0.001; audio.play('boom'); this.fx.explode(p.x, p.z, 0.6); this.ev.radio(DEATH_RADIO); }
   }
   onHurt?: (d: number) => void;
@@ -563,7 +613,7 @@ export class Game {
     if (this.waveRoom) {
       const alive = this.foes.filter(f => !f.dead && f.room === this.waveRoom).length + this.spawns.length;
       if (alive <= (this.waveNo < this.waveTotal ? 1 : 0)) {
-        if (this.waveNo < this.waveTotal) this.spawnWave(this.waveRoom);
+        if (this.waveNo < this.waveTotal) { if (this.waveNo > 0) audio.play('waveSting', 0.7, 1 + this.waveNo * 0.06); this.spawnWave(this.waveRoom); }
         else if (alive === 0) this.clearRoom(this.waveRoom);
       }
       this.status = this.waveRoom ? `LOCKDOWN · WAVE ${this.waveNo}/${this.waveTotal} · ${alive} HOSTILE${alive === 1 ? '' : 'S'}` : '';
@@ -579,6 +629,8 @@ export class Game {
     const lv = this.level;
     if (r.doorIn >= 0) { lv.doors[r.doorIn].open = false; }
     audio.play('door'); audio.play('alarm');
+    // 0.8.0 sound (idea 10): drums come in over the zone music while the doors are locked
+    if (r.kind !== 'boss') audio.drumsOn(true, this.zone.key === 'transit' ? 124 : this.zone.key === 'servers' ? 100 : 112);
     this.waveRoom = r; this.waveNo = 0;
     const z = zoneOf(this.floor);
     const depth = this.floor; // 0..6
@@ -638,7 +690,7 @@ export class Game {
   private clearRoom(r: Room) {
     r.cleared = true; this.waveRoom = null; this.status = '';
     if (r.doorOut >= 0) { this.level.doors[r.doorOut].open = true; audio.play('door'); }
-    audio.play('clear', 0.8);
+    audio.play('clear', 0.8); audio.drumsOn(false); audio.play('waveSting', 1, 1.12);
     if (r.kind === 'lift') { this.level.lift.active = true; this.ev.radio(['Deck is clear. The lift is live: step on the pad.']); this.ev.banner('LIFT LIVE', 'STEP ON THE PAD'); }
     else if (r.kind !== 'boss') { const lines = ['Room clear. Door is open, keep climbing.', 'Clear. Next door is unlocked.', 'Quiet again. Move up.', 'That is all of them. Door open.']; this.ev.radio([lines[Math.floor(Math.random() * lines.length)]]); }
     this.score += 250;
@@ -656,7 +708,7 @@ export class Game {
           f.mini = s.mini; f.hp = f.maxHp = DEFS.hauler.hp * (1 + Math.min(0.6, this.floor * 0.08)) * 6;
           f.rig.root.scale.setScalar(1.75); f.r = DEFS.hauler.r * 1.6; f.shadow.scale.setScalar(1.4); f.enter = 1.2;
           this.mini = f; this.ev.banner(s.mini.split(' · ')[0], s.mini.split(' · ')[1]);
-          this.ev.radio(['Big signal. That is the deck foreman. Get behind it and hit the core.']);
+          this.ev.radio(['Big signal. That is the deck foreman. Get behind it and hit the core.']); audio.play('arrive'); audio.at('stomp', f.x, f.z, 1, 0.7);
         }
       }
     }
@@ -689,7 +741,7 @@ export class Game {
     }
     rig.root.position.set(x, 0, z);
     this.foes.push(f);
-    if (type === 'boss') { this.boss = f; audio.song('boss'); }
+    if (type === 'boss') { this.boss = f; audio.song('boss'); audio.play('arrive', 1, 0.85); audio.play('thunder', 0.5); }
     if (champion && !quiet) this.ev.banner('CHAMPION', type.toUpperCase());
     return f;
   }
@@ -754,6 +806,13 @@ export class Game {
         // 0.7.0 (idea 5): a badly hurt machine drips oil, trails sparks as it moves and, near the end, burns
         f.zapT -= dt;
         const mv = Math.hypot(f.vx, f.vz);
+        // 0.8.0 sound (idea 4): each machine moves with its own noise (gull rotors are one held sound, below)
+        if ((f.sndT = (f.sndT ?? Math.random()) - dt) <= 0 && f.enter <= 0) {
+          if (f.type === 'crawler' && mv > 0.6) { f.sndT = 0.32 + Math.random() * 0.2; audio.at('skitter', f.x, f.z, 0.6, 0.9 + Math.random() * 0.3); }
+          else if (f.type === 'hauler' && mv > 0.3) { f.sndT = f.mini ? 0.72 : 0.6; audio.at('stomp', f.x, f.z, f.mini ? 0.9 : 0.55, f.mini ? 0.75 : 1); if (Math.random() < 0.5) audio.at('hydra', f.x, f.z, 0.8, 0.9 + Math.random() * 0.2); }
+          else if (f.type === 'picket') { f.sndT = 0.9 + Math.random() * 0.8; if (mv > 0.4 || f.state) audio.at('servo', f.x, f.z, 0.8, 0.85 + Math.random() * 0.4); }
+          else f.sndT = 0.5;
+        }
         if (f.zapT <= 0 && f.type !== 'gull' && f.type !== 'turret' && mv > 0.5) { f.zapT = 0.45; this.amb2.mark(0, f.x + (Math.random() - 0.5) * 0.4, f.z + (Math.random() - 0.5) * 0.4, 0.3 + Math.random() * 0.2); }
         if (hpK < 0.35 && mv > 0.5 && Math.random() < dt * 20) this.fx.sparksAt(f.x, 0.9 + Math.random() * 0.6, f.z, 1, 0xffc060, 2.5);
         if (hpK < 0.25 && Math.random() < dt * 14) this.fx.flame(f.x, f.type === 'gull' ? 1.6 : f.type === 'hauler' ? 2.2 : 1.2, f.z);
@@ -795,7 +854,7 @@ export class Game {
             f.cd = 2.2 - tier * 0.6;
             const n = f.champion ? 5 : 3, spread = 0.28;
             for (let k = 0; k < n; k++) this.foeShoot(f, toP + (k - (n - 1) / 2) * spread, 7 + tier * 2, ROUND_COL.pink);
-            audio.play('foeShot', 0.8);
+            audio.at('foeShot', f.x, f.z, 0.8);
           }
           break;
         }
@@ -804,7 +863,7 @@ export class Game {
           f.cd -= dt;
           if (f.burst > 0) {
             speed *= 0.2; f.st -= dt;
-            if (f.st <= 0) { f.st = 0.11; f.burst--; this.foeShoot(f, f.aim + (Math.random() - 0.5) * 0.06, 12 + tier * 3, ROUND_COL.amber, 0.2, 12); audio.play('foeShot', 0.7, 1.3); }
+            if (f.st <= 0) { f.st = 0.11; f.burst--; this.foeShoot(f, f.aim + (Math.random() - 0.5) * 0.06, 12 + tier * 3, ROUND_COL.amber, 0.2, 12); audio.at('foeShot', f.x, f.z, 0.7, 1.3); }
           } else if (f.cd <= 0 && sees && alive && f.stun <= 0) {
             if (f.state !== 'aim') { const m3 = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m3); this.fx.glint(m3.x, m3.y, m3.z); }
             f.state = 'aim'; f.st -= dt;
@@ -860,13 +919,13 @@ export class Game {
           speed = 0; f.cd -= dt;
           if (f.state === 'spray') {
             f.st -= dt; f.aim += dt * 2.6;
-            if ((f.burst -= dt) <= 0) { f.burst = 0.13 - tier * 0.03; for (const o of [-0.16, 0, 0.16, Math.PI]) this.foeShoot(f, f.aim + o, 6.5 + tier * 1.5, ROUND_COL.amber, 0.22, 10); audio.play('foeShot', 0.4, 1.6); }
+            if ((f.burst -= dt) <= 0) { f.burst = 0.13 - tier * 0.03; for (const o of [-0.16, 0, 0.16, Math.PI]) this.foeShoot(f, f.aim + o, 6.5 + tier * 1.5, ROUND_COL.amber, 0.22, 10); audio.at('foeShot', f.x, f.z, 0.4, 1.6); }
             if (f.st <= 0) { f.state = ''; f.cd = 2; }
           } else if (f.state === 'spin') {
             f.st -= dt; f.aim += dt * 9 * (1 - f.st / 0.6);
             this.warns.push({ kind: 'ring', x: f.x, z: f.z, r: 2 + (0.6 - f.st) * 5, k: 1 - f.st / 0.6 });
             if (f.st <= 0) { f.state = 'spray'; f.st = 2.6; }
-          } else if (f.cd <= 0 && sees && alive && f.stun <= 0) { f.state = 'spin'; f.st = 0.6; f.aim = toP; audio.play('charge', 0.5, 1.5); const m3 = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m3); this.fx.glint(m3.x, m3.y, m3.z); }
+          } else if (f.cd <= 0 && sees && alive && f.stun <= 0) { f.state = 'spin'; f.st = 0.6; f.aim = toP; audio.play('charge', 0.5, 1.5); audio.at('turret', f.x, f.z, 0.8); const m3 = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m3); this.fx.glint(m3.x, m3.y, m3.z); }
           break;
         }
         case 'boss': this.bossThink(f, dt, dist, toP, tier); speed = DEFS.boss.speed; { const cx = (this.level.rooms[1].x0 + this.level.rooms[1].w / 2) * CELL, cz = (this.level.rooms[1].z0 + this.level.rooms[1].h / 2) * CELL; mvx = Math.sin(f.t * 0.3) * 0.6 + (cx - f.x) * 0.05; mvz = Math.cos(f.t * 0.23) * 0.5 + (cz - f.z) * 0.05; } break;
@@ -918,7 +977,7 @@ export class Game {
     const hpK = f.hp / f.maxHp;
     const phase = hpK > 0.66 ? 0 : hpK > 0.33 ? 1 : 2;
     if (phase > f.phase) {
-      f.phase = phase; this.ev.radio([phase === 1 ? 'A ring is off! It is adapting. Watch for the spiral.' : 'Last ring is down! It is calling for help. Finish it!']); this.fx.explode(f.x, f.z, 1.2); audio.play('boom'); f.cd = 2; f.state = '';
+      f.phase = phase; this.ev.radio([phase === 1 ? 'A ring is off! It is adapting. Watch for the spiral.' : 'Last ring is down! It is calling for help. Finish it!']); this.fx.explode(f.x, f.z, 1.2); this.ink = { col: '#ffffff', t: 0, life: 0.12, x: f.x, z: f.z, kind: 'frame' }; this.hitstop = Math.max(this.hitstop, 0.12); audio.play('boom'); f.cd = 2; f.state = '';
       const ring = f.rig.rings?.[phase === 1 ? 0 : 2];
       if (ring && ring.parent) { this.scene.attach(ring); this.debris.push({ o: ring, vx: (Math.random() - 0.5) * 3, vy: 5, vz: (Math.random() - 0.5) * 3, sx: 1.5, sz: 1, life: 2.5 }); this.fx.explode(f.x, f.z, 1.6); this.shake = 1; }
       const hot = phase === 1 ? 0xff7a30 : 0xfff0d0;
@@ -934,7 +993,7 @@ export class Game {
     }
     if (f.state === 'lance') {
       f.st -= dt;
-      if (f.burst > 0.05) this.warns.push({ kind: 'lane', x: f.x, z: f.z, yaw: f.aim, len: 22, w: 1.6, k: 1 });
+      if (f.burst > 0.05) { this.warns.push({ kind: 'lane', x: f.x, z: f.z, yaw: f.aim, len: 22, w: 1.6, k: 1 }); this.fx.suck(f.x, 2.2, f.z, 4.5, 0x60e8ff, 3); }
       if ((f.burst -= dt) <= 0) { f.burst = 0.05; this.foeShoot(f, f.aim + (Math.random() - 0.5) * 0.05, 15, ROUND_COL.cyan, 0.24, 16); }
       if (f.st <= 0) { f.state = ''; f.cd = 1.2; }
       return;
@@ -993,6 +1052,7 @@ export class Game {
         r.spin!.position.y = 1.7 + Math.abs(Math.sin(ph)) * 0.08 * k - (f.state === 'wind' ? 0.15 : 0);
         r.turret!.rotation.y += dt * 2;
         if (f.state === 'wind' && Math.random() < dt * 30) this.fx.sparksAt(f.x, 0.3, f.z, 1, 0xffb040, 3);
+        if (f.state === 'wind' && (f.mini || f.champion)) this.fx.suck(f.x, 1.8, f.z, f.mini ? 4 : 3, 0xffc040, f.mini ? 3 : 2);
         break;
       }
       case 'turret': r.turret!.rotation.y = (f.state === 'spray' || f.state === 'spin' ? f.aim : Math.atan2(this.p.x - f.x, this.p.z - f.z)) - f.yaw; break;
@@ -1076,6 +1136,7 @@ export class Game {
     f.dead = true;
     if (f.decoy) { this.fx.sparksAt(f.x, 1.5, f.z, 10, 0xffd060, 5); audio.play('pop', 0.6, 1.4); this.hitstop = Math.max(this.hitstop, 0.02); return; }
     this.hitstop = Math.max(this.hitstop, f.type === 'hauler' || f.champion ? 0.085 : f.type === 'boss' ? 0.2 : 0.035);
+    this.zoomK = Math.max(this.zoomK, f.type === 'hauler' || f.champion || f.mini ? 1 : 0.45); if (f.type === 'hauler' || f.champion || f.mini) this.split = Math.max(this.split, 0.6);
     if (f.mini) {
       this.mini = null; this.ev.banner(f.mini.split(' · ')[0] + ' DOWN', ''); this.ev.radio(['That was the deck foreman. Nice work, courier.']);
       this.drop(f.x + 1, f.z, pickPower()); this.drop(f.x - 1, f.z, 'hp');
@@ -1085,7 +1146,7 @@ export class Game {
     this.score += d.score * (f.champion ? 3 : 1) * Math.min(10, this.chain);
     this.p.surge = Math.min(100, this.p.surge + d.surge * (1 + this.chain * 0.1) * (f.champion ? 2 : 1));
     const big = f.type === 'hauler' || f.type === 'boss' || f.champion;
-    audio.play(big ? 'boom' : 'pop');
+    audio.at(big ? 'boom' : 'pop', f.x, f.z);
     this.shake = Math.max(this.shake, big ? 0.8 : 0.25);
     for (const e of f.rig.eyes) (e.material as THREE.MeshToonMaterial).emissiveIntensity = 0.1;
     // haulers go up and take their neighbours with them
@@ -1151,21 +1212,37 @@ export class Game {
   private hitProp(pr: Prop, dmg: number) {
     if (pr.dead || pr.kind === 'long') return;
     pr.hp -= dmg;
-    if (pr.hp > 0) return;
+    if (pr.hp > 0) {
+      // 0.8.0 (VFX idea 1): crates and boxes splinter in stages before they go
+      const full = pr.kind === 'crate' ? 40 : pr.kind === 'box' ? 20 : pr.kind === 'console' ? 60 : 14, st = pr.hp < full * 0.34 ? 2 : pr.hp < full * 0.67 ? 1 : 0, q = pr as Prop & { stage?: number };
+      if (st > (q.stage ?? 0)) {
+        q.stage = st;
+        const v = this.view.props.find(o => o.prop === pr);
+        if (v) {
+          const mesh = v.obj.children[0] as THREE.Mesh, mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          v.obj.rotation.y += (Math.random() - 0.5) * 0.18; v.obj.rotation.z = (Math.random() - 0.5) * 0.06 * st; v.obj.scale.y *= 0.93;
+          for (let i = 0; i < 2 + st; i++) this.fx.chunk(pr.x, 0.5 + Math.random() * 0.5, pr.z, mat, 0.12 + Math.random() * 0.1);
+          this.fx.cel.shardsAt(pr.x, 0.7, pr.z, 3, 0.5, 0.5);
+          this.impactSound(pr.x, pr.z, pr.kind, 0.9);
+          if (pr.kind === 'console') { this.fx.sparksAt(pr.x, 1.1, pr.z, 6, 0x9fe0ff, 4); this.fx.bolt(pr.x, 1.2, pr.z, pr.x + (Math.random() - 0.5), 1.5, pr.z + (Math.random() - 0.5), 0x9fe0ff); }
+        }
+      }
+      return;
+    }
     pr.dead = true;
     for (const k of pr.cells) { this.level.cell[k] = C.FLOOR; this.level.propAt[k] = -1; }
     const v = this.view.props.find(q => q.prop === pr);
     if (v) { const mesh = v.obj.children[0] as THREE.Mesh; const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material; for (let i = 0; i < 6; i++) this.fx.chunk(pr.x, 0.6, pr.z, mat, 0.3); this.fx.cel.shardsAt(pr.x, 0.7, pr.z, 6, 0.8, 0.7); }
     this.view.removeProp(pr);
     this.amb2.mark(3, pr.x, pr.z, 1.8); this.amb2.mark(1, pr.x, pr.z, 2.2);
-    audio.play('pop', 0.8, 0.8);
+    audio.at('pop', pr.x, pr.z, 0.8, 0.8); this.impactSound(pr.x, pr.z, pr.kind, 1.6);
     this.fx.sparksAt(pr.x, 0.8, pr.z, 8, 0xd0a060, 5);
     if (pr.kind === 'console') {
       // idea 9: a shot-up console shorts out and arcs into the machines around it
       audio.play('zap', 0.9, 0.7); this.fx.sparksAt(pr.x, 1, pr.z, 16, 0x9fe0ff, 7); this.fx.ring(pr.x, pr.z, 3.6, 0x9fe0ff, 0.4);
       for (const f of this.foes) if (!f.dead && f.enter <= 0 && f.type !== 'boss' && Math.hypot(f.x - pr.x, f.z - pr.z) < 3.6 + f.r) { this.fx.bolt(pr.x, 1, pr.z, f.x, 1.1, f.z, 0xbfe8ff); f.stun = Math.max(f.stun, 1.6); this.damage(f, 30, 0, 0); }
     }
-    if (pr.kind === 'drum' && (pr as any).explosive) { this.fx.explode(pr.x, pr.z, 1.1); this.amb2.mark(0, pr.x, pr.z, 4); audio.play('boom'); this.shake = Math.max(this.shake, 0.6); setTimeout(() => this.blast(pr.x, pr.z, 3.6, 70), 30); }
+    if (pr.kind === 'drum' && (pr as any).explosive) { this.fx.explode(pr.x, pr.z, 1.1); this.amb2.mark(0, pr.x, pr.z, 4); audio.at('boom', pr.x, pr.z); this.shake = Math.max(this.shake, 0.6); setTimeout(() => this.blast(pr.x, pr.z, 3.6, 70), 30); }
     this.flowT = 0;
   }
 
@@ -1192,6 +1269,8 @@ export class Game {
           b.vx = Math.sin(na) * l0; b.vz = Math.cos(na) * l0;
         }
       }
+      if (b.home && Math.random() < 0.7) this.fx.trail(b.x, b.y ?? 1.15, b.z, 'smoke');
+      else if (b.bounce !== undefined && b.bounce > 0 && p.power === 'ricochet' && Math.random() < 0.8) this.fx.trail(b.x, b.y ?? 1.15, b.z, 'spark');
       for (let s = 0; s < steps && !gone; s++) {
         const ox = b.x, oz = b.z;
         b.x += (b.vx * dt) / steps; b.z += (b.vz * dt) / steps;
@@ -1200,12 +1279,21 @@ export class Game {
           // ricochet: flip the axis that hit the wall
           if (lv.blocksShot(b.x, oz)) b.vx = -b.vx; else b.vz = -b.vz;
           b.x = ox; b.z = oz; b.bounce--; b.hit = undefined;
-          this.fx.sparksAt(b.x, 1.1, b.z, 3, 0xffa040, 3); audio.play('clank', 0.3, 1.6);
+          this.fx.sparksAt(b.x, 1.1, b.z, 3, 0xffa040, 3); audio.at('hitMetal', b.x, b.z, 0.7, 1.5);
           continue;
         }
         if (lv.blocksShot(b.x, b.z)) {
           if (c === C.PROP) { const pr = lv.props[lv.propAt[lv.idx(cx, cz)]]; if (pr) this.hitProp(pr, b.dmg); }
-          this.fx.impact(b.x - (b.vx * dt) / steps, 1.1, b.z - (b.vz * dt) / steps); audio.play('clank', 0.35, 1 + Math.random() * 0.3);
+          else {
+            // 0.8.0 (VFX ideas 1 and 4): a hole that glows and cools where it went in, sparks glancing off the face
+            const hitX = lv.blocksShot(b.x, oz), nx = hitX ? -Math.sign(b.vx) : 0, nz = hitX ? 0 : -Math.sign(b.vz);
+            const hx = hitX ? (b.vx > 0 ? cx * CELL : (cx + 1) * CELL) : b.x, hz = hitX ? b.z : (b.vz > 0 ? cz * CELL : (cz + 1) * CELL);
+            const opn = (k: number) => k === C.FLOOR || k === C.DOOR || k === C.BLOCK || k === C.PROP;
+            const low = c === C.WALL && opn(lv.at(cx, cz - 1)) && !opn(lv.at(cx, cz + 1));   // camera-side walls are kept low
+            this.fx.hole(hx, low ? 0.16 + Math.random() * 0.24 : 0.85 + Math.random() * 0.55, hz, nx, nz, low ? 0.24 : 0.3 + Math.random() * 0.16);
+            this.fx.ricochet(hx + nx * 0.05, 1.1, hz + nz * 0.05, hitX ? -b.vx : b.vx, hitX ? b.vz : -b.vz, 4, 0xffc870, 8);
+          }
+          this.fx.impact(b.x - (b.vx * dt) / steps, 1.1, b.z - (b.vz * dt) / steps); this.impactSound(b.x, b.z, c === C.PROP ? lv.props[lv.propAt[lv.idx(cx, cz)]]?.kind : undefined);
           if (Math.random() < 0.3) this.amb2.mark(1, b.x - (b.vx * dt) / steps * 2, b.z - (b.vz * dt) / steps * 2, 0.5);
           else if (Math.random() < 0.4) this.amb2.mark(0, b.x - (b.vx * dt) / steps * 2, b.z - (b.vz * dt) / steps * 2, 0.28);
           gone = true; break;
@@ -1216,7 +1304,8 @@ export class Game {
           if (Math.hypot(f.x - b.x, f.z - b.z) < f.r + b.r + fy) {
             const l = Math.hypot(b.vx, b.vz);
             this.damage(f, b.dmg, b.vx / l, b.vz / l);
-            this.fx.hit(b.x, f.type === 'gull' ? 1.5 : 1.1, b.z); audio.play('hit');
+            this.fx.hit(b.x, f.type === 'gull' ? 1.5 : 1.1, b.z); audio.at('hit', f.x, f.z);
+            if (f.type !== 'crawler') this.fx.ricochet(f.x + (b.vx / l) * f.r * 0.9, f.type === 'gull' ? 1.5 : 1.15, f.z + (b.vz / l) * f.r * 0.9, b.vx, b.vz, 3, 0xffd890, 7); if (f.type !== 'crawler') audio.at('hitMetal', f.x, f.z, 0.45, f.type === 'hauler' || f.type === 'boss' ? 0.6 : 1.1);
             if (b.arc) this.arcFrom(f, b.dmg * 0.6);
             if (b.pierce > 0) { b.pierce--; (b.hit ??= new Set()).add(f); }
             else { gone = true; break; }
@@ -1250,11 +1339,72 @@ export class Game {
   }
   screenOf(x: number, y: number, z: number): [number, number] { return this.toScreen(x, y, z); }
 
+  // ------------------------------------------------------------------ 0.8.0 sound
+  /** 0.8.0 VFX every frame: feedback decay, smouldering spots (10), Surge lightning through the afterimages (6),
+   *  and lightning over the docks (7). */
+  private updateVfx(dt: number, raw: number) {
+    const p = this.p;
+    this.split = Math.max(0, this.split - raw * 3.2); this.zoomK = Math.max(0, this.zoomK - raw * 3);
+    for (let i = this.smoulders.length - 1; i >= 0; i--) {
+      const s = this.smoulders[i]; s.t -= dt; if (s.t <= 0) { this.smoulders.splice(i, 1); continue; }
+      if (Math.hypot(s.x - p.x, s.z - p.z) < 24) this.fx.embers(s.x, s.z, Math.min(1, s.t / 6) * Math.min(1, dt * 30));
+    }
+    if (this.surgeBoltT > 0) {
+      this.surgeBoltT -= dt;
+      if (Math.random() < dt * 14) { const g = this.hfx.ghosts[Math.floor(Math.random() * this.hfx.ghosts.length)]; if (g && g.rig.root.visible) this.fx.bolt(p.x, 1.2, p.z, g.rig.root.position.x, 1.1 + Math.random() * 0.6, g.rig.root.position.z, 0xffd060); }
+    }
+    // dock lightning: a double flicker from one side throws long shadows, the sky lights, thunder follows
+    if (this.zone.key === 'docks' && !this.level.boss) {
+      this.boltT -= dt;
+      if (this.boltT <= 0 && this.flash < 0) { this.flash = 0; this.boltT = 10 + Math.random() * 12; this.boltX = Math.random() < 0.5 ? -1 : 1; setTimeout(() => audio.play('thunder', 0.55, 0.9 + Math.random() * 0.2), 500 + Math.random() * 900); }
+    }
+    if (this.flash >= 0) {
+      this.flash += dt; const t = this.flash;
+      const k = t < 0.07 ? 1 : t < 0.13 ? 0.15 : t < 0.2 ? 0.85 : Math.max(0, 0.85 - (t - 0.2) * 1.6);
+      this.key.position.set(p.x + 26 * this.boltX, 7, p.z - 12);   // low and to one side: long shadows across the deck
+      this.key.intensity = this.keyBase + k * 2.4; this.key.color.setRGB(...this.zone.keyLight).lerp(_bolt, k * 0.8);
+      (this.scene.background as THREE.Color).copy(this.bgBase).lerp(_bolt, k * 0.35);
+      if (t > 0.75) { this.flash = -1; this.key.intensity = this.keyBase; this.key.color.setRGB(...this.zone.keyLight); (this.scene.background as THREE.Color).copy(this.bgBase); }
+    }
+  }
+  /** Idea 3: what a round sounds like depends on what it hits. */
+  private impactSound(x: number, z: number, kind?: string, vol = 1) {
+    const k = this.zone.key, r = 0.9 + Math.random() * 0.25;
+    if (kind === 'crate' || kind === 'box') audio.at('hitWood', x, z, vol, r);
+    else if (kind === 'console') audio.at('hitGlass', x, z, vol, r);
+    else if (kind) audio.at('hitMetal', x, z, vol, r);
+    else if (k === 'transit') audio.at(Math.random() < 0.3 ? 'hitGlass' : 'hitStone', x, z, vol, r);
+    else if (k === 'docks') audio.at(Math.random() < 0.6 ? 'hitMetal' : 'hitStone', x, z, vol, r * 0.85);
+    else audio.at('hitMetal', x, z, vol, r * 1.1);
+  }
+  /** Idea 7: after the bang, the rumble, the debris raining down, and ringing ears when it was close and big. */
+  private boomTail(x: number, z: number, size: number) {
+    audio.at('rumble', x, z, Math.min(1.2, 0.5 + size * 0.4), 1.1 - size * 0.1);
+    audio.at('debris', x, z, Math.min(1, 0.4 + size * 0.35));
+    const d = Math.hypot(x - this.p.x, z - this.p.z);
+    if (size >= 1 && d < 7) audio.earRing(Math.min(1, size * (1 - d / 7) * 1.1));
+    // VFX idea 10: a big blast leaves a little fire burning for a while
+    if (size >= 0.85 && !this.level.solid(x, z)) { this.smoulders.push({ x, z, t: 14 + Math.random() * 12 }); if (this.smoulders.length > 10) this.smoulders.shift(); }
+  }
+  /** Ideas 4, 6 and 9 every frame: gull rotors, the slow-motion dip, and the low-health muffle. */
+  private updateSound(dt: number) {
+    const p = this.p;
+    let near: Foe | null = null, nd = 14;
+    for (const f of this.foes) if (!f.dead && f.type === 'gull' && f.enter <= 0) { const d = Math.hypot(f.x - p.x, f.z - p.z); if (d < nd) { nd = d; near = f; } }
+    const want = near && p.dead === 0 ? (1 - nd / 14) ** 1.5 * 0.5 : 0;
+    this.rotorK += (want - this.rotorK) * Math.min(1, dt * 6);
+    const pan = near && audio.locate ? audio.locate(near.x, near.z)[0] * 0.7 : 0;
+    audio.tone('rotor', this.rotorK, 240 + (near?.decoy ? 60 : 0), pan);
+    const slowK = this.hitstop > 0 ? 1 : this.slow > 0 ? 0.75 : p.focus > 0 ? 0.25 : 0;
+    const danger = p.dead !== 0 ? 0.6 : Math.max(0, Math.min(1, (0.35 - p.hp / p.maxHp) / 0.3));
+    audio.mood(slowK, danger);
+  }
+
   /** Idea 3: a roll that slips an attack at the last moment slows the world and loads the next burst. */
   private perfectDodge(fx: number, fz: number) {
     const p = this.p;
     if (p.dodged || this.time - this.lastDodge < 2.2) return;
-    p.dodged = true; this.lastDodge = this.time; p.focus = 1.6; this.slow = Math.max(this.slow, 0.45);
+    p.dodged = true; this.lastDodge = this.time; p.focus = 1.6; this.slow = Math.max(this.slow, 0.45); audio.play('whoosh', 1, 0.8);
     this.ink = { col: '#7fe0ff', t: 0, life: 0.3, x: p.x, z: p.z };
     this.say('PERFECT DODGE', '#9fe8ff');
     this.fx.ring(p.x, p.z, 2.4, 0x9fe8ff, 0.35); this.fx.sparksAt(fx, 1.1, fz, 6, 0xd8f4ff, 4);
@@ -1286,11 +1436,11 @@ export class Game {
       this.ink = { col: '#ffc830', t: 0, life: 0.32, x: f.x, z: f.z };
       p.hp = Math.min(p.maxHp, p.hp + 8); p.pulseCd = Math.max(0, p.pulseCd - 2.5);
       this.fx.sparksAt(f.x, 1.2, f.z, 18, 0xffd060, 8); this.fx.hit(f.x, 1.2, f.z, 0xffffff);
-      audio.play('slam', 0.8, 1.2);
+      audio.play('thud'); audio.play('slam', 0.5, 1.3);
       this.damage(f, f.hp + 1, dx / d, dz / d);
       return;
     }
-    audio.play('slam', 0.45, 1.6); audio.play('clank', 0.6, 0.7);
+    audio.play('thud', 0.55, 1.3); audio.play('hitMetal', 0.8, 0.7);
     this.fx.hit(f.x - (dx / d) * f.r * 0.6, 1.2, f.z - (dz / d) * f.r * 0.6, 0xffffff); this.fx.sparksAt(sx, 1.1, sz, 6, 0xffe0a0, 5);
     this.shake = Math.max(this.shake, 0.3); this.hitstop = Math.max(this.hitstop, 0.05);
     const heavy = f.type === 'hauler' || f.type === 'turret';
@@ -1366,7 +1516,8 @@ export class Game {
       if (!f.boom && slot.t > 0) continue;
       slot.l.position.set(f.x, f.y, f.z); slot.l.color.setHex(f.col); slot.l.distance = f.d; slot.t = slot.life = f.life; slot.i = f.i;
     }
-    for (const s of this.flashLights) { s.t = Math.max(0, s.t - dt); const k = s.t / s.life; s.l.intensity = s.i * k * k; }
+    this.fx.lit.length = 0;
+    for (const s of this.flashLights) { s.t = Math.max(0, s.t - dt); const k = s.t / s.life; s.l.intensity = s.i * k * k; if (s.t > 0) this.fx.lit.push({ x: s.l.position.x, z: s.l.position.z, col: s.l.color.getHex(), i: s.i, k: k * k, boom: s.i > 20 }); }
   }
   private _lc = new THREE.Color(); private _lw = new THREE.Color(); private _la = new THREE.Color(1.25, 0.5, 0.45);
   /** Set by the main loop: true when the real shadow map is off (Low picture). */
@@ -1438,3 +1589,4 @@ export class Game {
 }
 
 const HITMAT = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const _bolt = new THREE.Color(0.75, 0.85, 1.25);
