@@ -19,6 +19,10 @@ function star(): THREE.Texture {
   return starTex;
 }
 
+/** 0.5.2 (idea 10): muzzle flashes and explosions light the courier and the room for a moment (game.ts turns
+ *  the newest into real point lights). */
+export const flashes: { x: number; y: number; z: number; col: number; i: number; d: number; life: number; boom: boolean }[] = [];
+
 export class QuadPool {
   mesh: THREE.InstancedMesh;
   n = 0; max: number;
@@ -83,6 +87,7 @@ export class Fx {
   }
 
   muzzle(x: number, y: number, z: number, col = 0xffd060) {
+    flashes.push({ x, y: y + 0.3, z, col: 0xffb868, i: 9, d: 7, life: 0.07, boom: false });
     this.flashLight.position.set(x, y + 0.5, z); this.flashLight.color.setHex(col); this.flashK = 1;
     this.list.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.06, max: 0.06, size: 1.1, col: new THREE.Color(col), kind: 'glow', rot: 0, grav: 0 });
   }
@@ -98,6 +103,7 @@ export class Fx {
     this.list.push({ x, y: 0.15, z, vx: 0, vy: 0, vz: 0, life, max: life, size: r, col: new THREE.Color(col), kind: 'ring', rot: 0, grav: 0 });
   }
   explode(x: number, z: number, size = 1) {
+    flashes.push({ x, y: 1.6, z, col: 0xff9a40, i: 40 * size, d: 9 + 4 * size, life: 0.42, boom: true });
     this.boomLight.position.set(x, 2, z); this.boomK = Math.max(this.boomK, 0.8 * size);
     // one short hot flash under the cels, then the drawn blast does the rest
     this.list.push({ x, y: 1, z, vx: 0, vy: 0, vz: 0, life: 0.1, max: 0.1, size: 1.5 * size, col: new THREE.Color(0xffd080), kind: 'glow', rot: 0, grav: 0 });

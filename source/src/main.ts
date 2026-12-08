@@ -16,7 +16,7 @@ import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -25,11 +25,12 @@ interface Save { best: number; reached: number; dpad: boolean; quality: 'high' |
 const SAVE_KEY = 'kaguraline.v1';
 const save: Save = { best: 0, reached: 0, dpad: false, quality: XBOX ? 'low' : 'high', sfx: 8, mus: 6, bestFloor: 0, seenIntro: false };
 try { Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch { /* fresh */ }
+if (qs.has('low')) save.quality = 'low';
 const store = () => { if (qs.has('nosave')) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ } };
 
 // ------------------------------------------------------------------ renderer
 const canvas = $('game') as HTMLCanvasElement;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 setAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
@@ -197,7 +198,7 @@ function xboxHelp() {
 }
 let readyAt = 0;
 let stage: Stage | null = null, stageScene: THREE.Scene | null = null;
-const KEY_DIR = new THREE.Vector3(-0.35, 1, 0.45).normalize(), _alarmCol = new THREE.Color(1.25, 0.5, 0.45);
+const KEY_DIR = new THREE.Vector3(-0.35, 1, 0.45).normalize();
 
 // ------------------------------------------------------------------ loop
 let last = performance.now();
@@ -246,8 +247,10 @@ function frame(now: number) {
     if (!stage || stageScene !== game.scene) { stage = new Stage(game.scene); stageScene = game.scene; }
     camera.updateMatrixWorld();
     stage.update(camera, p.x, p.z, game.alarm, true);
+    post.focus(stage.center.x, stage.center.y);
     heroLight.dir.value.copy(KEY_DIR).transformDirection(camera.matrixWorldInverse);
-    heroLight.col.value.setRGB(1.15, 1.08, 0.98).lerp(_alarmCol, game.alarm * 0.35);
+    game.lowShadow = !renderer.shadowMap.enabled;
+    heroLight.goboOff.value.set(Math.sin(now / 1000 * 0.6) * 0.02, Math.cos(now / 1000 * 0.45) * 0.016);
     // a resize clears the canvas, so do it right before drawing, never after (it flashed a black frame)
     if (needResize) { needResize = false; resize(); }
     post.render(game.scene, camera, now / 1000);

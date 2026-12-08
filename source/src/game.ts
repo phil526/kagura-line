@@ -5,7 +5,9 @@ import { C, CELL, Level, type Prop, type Room } from './world';
 import { zoneOf, type Zone } from './zones';
 import { LevelView } from './render/level';
 import { Fx } from './render/fx';
-import { angDiff, heroFx, makeBoss, makeCrawler, makeGull, makeHauler, makeHero, makePicket, makeTurret, poseBiped, toon, type FoeRig, type Rig } from './render/toon';
+import { flashes } from './render/fx';
+import { fadeFx } from './render/fade';
+import { angDiff, heroFx, heroLight, makeBoss, makeCrawler, makeGull, makeHauler, makeHero, makePicket, makeTurret, poseBiped, toon, type FoeRig, type Rig } from './render/toon';
 import { HeroFx } from './render/herofx';
 import { Ambient } from './render/ambient';
 import { blob } from './render/textures';
@@ -62,6 +64,7 @@ export class Game {
   floor = 0; score = 0; chain = 0; chainT = 0; best = 0;
   time = 0; slow = 0; shake = 0;
   lights: THREE.PointLight[] = [];
+  flashLights: { l: THREE.PointLight; t: number; life: number; i: number }[] = [];
   amb: THREE.AmbientLight; key: THREE.DirectionalLight;
   flowField: Int16Array | null = null; flowT = 0;
   liftT = 0; leaving = false;
@@ -77,6 +80,8 @@ export class Game {
     this.key = new THREE.DirectionalLight(0xffffff, 0.6); this.key.position.set(-6, 20, 8); this.scene.add(this.key);
     const nLights = quality === 'high' ? 6 : 3;
     for (let i = 0; i < nLights; i++) { const l = new THREE.PointLight(0xffffff, 0, 15, 1.6); this.scene.add(l); this.lights.push(l); }
+    // 0.5.2 (idea 10): muzzle flashes and explosions throw real light for a moment (one shared light on Low)
+    for (let i = 0; i < (quality === 'high' ? 2 : 1); i++) { const l = new THREE.PointLight(0xffa050, 0, 8, 1.4); this.scene.add(l); this.flashLights.push({ l, t: 0, life: 1, i: 0 }); }
     this.hero = makeHero(); this.hero.root.scale.setScalar(1.25); this.scene.add(this.hero.root);
     this.heroShadow = this.shadow(1.6);
     this.heroContact = this.shadow(0.95); this.heroContact.position.y = 0.045;   // 0.5.1: dark core right under the boots
@@ -162,7 +167,9 @@ export class Game {
     this.key.position.set(p.x - 6, 20, p.z + 8); this.key.target.position.set(p.x, 0, p.z);
     // low health: the jacket sparks and smokes
     if (p.dead === 0 && p.hp < p.maxHp * 0.3 && Math.random() < dt * 6) { this.fx.sparksAt(p.x, 1.4, p.z, 2, 0xffa040, 3); if (Math.random() < 0.4) this.fx.puff(p.x, 1.6, p.z, 0.5); }
-    heroFx.rim.value = 0.45 + (this.hfx.surgeT > 0 ? 1.2 : 0) + (p.hp < p.maxHp * 0.3 ? Math.max(0, Math.sin(this.time * 9)) * 0.6 : 0);
+    this.updateFlashes(dt);
+    this.stageHero();
+    heroFx.rim.value = this.alarm * 0.35 + 0.45 + (this.hfx.surgeT > 0 ? 1.2 : 0) + (p.hp < p.maxHp * 0.3 ? Math.max(0, Math.sin(this.time * 9)) * 0.6 : 0);
   }
   lampK = 1;
 
@@ -219,7 +226,7 @@ export class Game {
     p.pulseMax = p.overclock > 0 ? 7 / 3 : 7; if (p.pulseCd > p.pulseMax) p.pulseCd = p.pulseMax;
     if (inp.surge && p.surge >= 100) this.surge();
     const speed = p.roll > 0 ? 0 : Math.hypot(vx, vz);
-    poseBiped(this.hero, this.time, speed, p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3 });
+    poseBiped(this.hero, this.time, speed, p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3, shot: p.shotYaw });
     this.placeHero();
     // fire: after the pose, so the shot leaves this frame's muzzle along this frame's aim
     { const m = this.hero.muzzle.getWorldPosition(_m); this.gunY = m.y; p.shotYaw = this.shotYaw(m); }
@@ -1002,6 +1009,49 @@ export class Game {
         this.rounds.splice(i, 1);
       }
     }
+  }
+
+  // ------------------------------------------------------------------ 0.5.2 flashes and the light on the courier
+  private updateFlashes(dt: number) {
+    // the newest booms take the lights first, then muzzle flashes; a flash fades over its life
+    while (flashes.length) {
+      const f = flashes.shift()!;
+      const slot = this.flashLights.find(s => s.t <= 0) ?? (f.boom ? this.flashLights.reduce((a, b) => (a.i * a.t / a.life < b.i * b.t / b.life ? a : b)) : null);
+      if (!slot) continue;
+      if (!f.boom && slot.t > 0) continue;
+      slot.l.position.set(f.x, f.y, f.z); slot.l.color.setHex(f.col); slot.l.distance = f.d; slot.t = slot.life = f.life; slot.i = f.i;
+    }
+    for (const s of this.flashLights) { s.t = Math.max(0, s.t - dt); const k = s.t / s.life; s.l.intensity = s.i * k * k; }
+  }
+  private _lc = new THREE.Color(); private _lw = new THREE.Color(); private _la = new THREE.Color(1.25, 0.5, 0.45);
+  /** Set by the main loop: true when the real shadow map is off (Low picture). */
+  lowShadow = false;
+  /** Idea 4: the courier's key light takes the colour of the lamps round him (warm under the docks' sodium lamps,
+   *  teal in the server stacks), with a cool bounce on his dark side; idea 8: where to clear the line of sight. */
+  private stageHero() {
+    const p = this.p, lv = this.level;
+    this._lc.setRGB(0, 0, 0); let wsum = 0;
+    for (const l of [...lv.rooms.flatMap(r => r.lamps), ...lv.corridorLamps]) {
+      const d = Math.hypot(l.x - p.x, l.z - p.z); if (d > 12) continue;
+      const w = (1 - d / 12) ** 2 * (l.f ?? 1); const c = this.zone.lamps[l.col];
+      this._lc.r += c[0] * w; this._lc.g += c[1] * w; this._lc.b += c[2] * w; wsum += w;
+    }
+    const base = this._lw.setRGB(1.15, 1.08, 0.98);
+    if (wsum > 0) {
+      this._lc.multiplyScalar(1 / wsum);
+      const m = Math.max(this._lc.r, this._lc.g, this._lc.b, 0.01); this._lc.multiplyScalar(1.2 / m);
+      base.lerp(this._lc, Math.min(1, wsum * 2) * 0.55);
+    }
+    base.lerp(this._la, this.alarm * 0.35);
+    heroLight.col.value.lerp(base, 0.12);
+    // the bounce is the lamp colour's cool opposite, dim
+    heroLight.bounce.value.setRGB(0.06 + 0.05 * (1 - base.r / 1.2), 0.11, 0.16 + 0.06 * (base.r / 1.2));
+    fadeFx.hero.value.set(p.x, 1.0, p.z);
+    // Low quality: the flat silhouette shadow; wet decks: the mirror image
+    const low = this.lowShadow;
+    const wet = this.zone.key === 'docks' || this.zone.key === 'transit';
+    for (const o of this.hero.flatShadow ?? []) o.visible = low && p.dead === 0;
+    for (const o of this.hero.reflection ?? []) o.visible = wet;
   }
 
   // ------------------------------------------------------------------ lights: the nearest lamps get the few real lights

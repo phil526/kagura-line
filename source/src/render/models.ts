@@ -49,7 +49,10 @@ export async function loadModels() {
           const mm = m.material as THREE.MeshStandardMaterial;
           const e = mm.emissive ? mm.emissive.getHex() : 0;
           geo.userData.shared = true;
-          pieces.push({ geo, mat: mm.name, col: mm.color.getHex(), emit: e && (mm.emissiveIntensity ?? 1) > 0 ? e : 0 });
+          const piece = { geo, mat: mm.name, col: mm.color.getHex(), emit: e && (mm.emissiveIntensity ?? 1) > 0 ? e : 0 };
+          // 0.5.2: no pink on the props (Philip): the transit benches' and kiosks' ad screens glow a cold cyan instead
+          if (/ScreenPink/.test(mm.name)) { piece.col = 0x5ec8dc; if (piece.emit) piece.emit = 0x5ec8dc; }
+          pieces.push(piece);
         });
         kit.set(node.name, pieces);
       }

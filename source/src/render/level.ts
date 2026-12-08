@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { C, CELL, type Level, type Prop } from '../world';
 import { aoEdge, aoRect, blob as blobTex, glow, swatch } from './textures';
 import { buildPart, has, mergeParts } from './models';
+import { fadeable, fadeInk } from './fade';
 import { zoneDecor, type Decor } from './decor';
 
 class Builder {
@@ -61,7 +62,7 @@ export class LevelView {
       keep = Math.max(keep, 0.8); // all three sets are repainted cold now // the docks set is repainted cold already (0.5.0)
       m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
         { float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(l) * vec3(0.86, 1.0, 1.04), diffuseColor.rgb, ${keep.toFixed(2)}); }`); };
-      m.customProgramCacheKey = () => 'cold' + keep; return m;
+      m.customProgramCacheKey = () => 'cold' + keep; return fadeable(m);
     };
     const floorMat = (n: number) => cold(this.m(new THREE.MeshPhongMaterial({ map: swatch(z, n), vertexColors: true, shininess: z === 'docks' ? 110 : 70, specular: new THREE.Color(z === 'docks' ? 0x4a5a66 : n === 3 ? 0x3a4a50 : 0x26292e) })));
     const wallMat = (n: number) => cold(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, n), vertexColors: true })), 0.45);
@@ -221,6 +222,21 @@ export class LevelView {
       this.liftGlow.position.y = 0.14;
     }
     this.decor = zoneDecor(this.group, lv, tallFaces, this.glowParts, m => this.m(m));
+    // ---- 0.5.2 (idea 7): cables and lamp housings hanging close to the camera, soft and out of focus, sliding past
+    // with the parallax as he moves (their shadows on him and the floor come from the gobo in the courier's light)
+    {
+      const cableMat = this.m(new THREE.MeshBasicMaterial({ map: softLine(), color: 0x05080a, transparent: true, opacity: 0.55, depthWrite: false, fog: false }));
+      for (const r of lv.rooms) {
+        if (r.kind === 'start') continue;
+        const x0 = r.x0 * CELL, x1 = (r.x0 + r.w) * CELL, z0 = r.z0 * CELL, z1 = (r.z0 + r.h) * CELL;
+        for (let k = 0; k < 2; k++) {
+          const y = 8.6 + R() * 1.6, zz = z0 + (0.25 + 0.5 * R()) * (z1 - z0);
+          const len = x1 - x0 + 4, slope = (R() - 0.5) * 0.5;
+          const c = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.34 + R() * 0.2), cableMat);
+          c.rotation.set(-Math.PI / 2, 0, slope); c.position.set((x0 + x1) / 2, y, zz); c.renderOrder = 50; this.group.add(c);
+        }
+      }
+    }
   }
 
   private m<T extends THREE.Material>(m: T): T { this.mats.push(m); return m; }
@@ -250,6 +266,7 @@ export class LevelView {
     };
     const name = pick();
     const part = has(name) ? buildPart(name, { ink: 0.045 }) : null;
+    if (part) part.traverse(o => { if (o.userData.ink) (o as THREE.Mesh).material = fadeInk(); });
     if (part) {
       // 0.5.0 (Philip: "the assets seem cartoony ... more realistic and authentic"): the painted zone textures go
       // onto the Blender props: crates and containers get their painted faces box-mapped, the rest a grime layer.
@@ -356,8 +373,20 @@ function grimeProps(part: THREE.Object3D, tex: THREE.Texture, mode: 'box' | 'gri
           }`);
       };
       mat.customProgramCacheKey = () => 'grime-' + mode;
+      fadeable(mat);
       grimeCache.set(key, mat);
     }
     m.material = mat;
   });
+}
+
+let softLineTex: THREE.Texture | null = null;
+/** A soft dark line across the texture's height (an out-of-focus cable). */
+function softLine(): THREE.Texture {
+  if (softLineTex) return softLineTex;
+  const c = document.createElement('canvas'); c.width = 4; c.height = 64; const g = c.getContext('2d')!;
+  const gr = g.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 64);
+  softLineTex = new THREE.CanvasTexture(c);
+  return softLineTex;
 }
