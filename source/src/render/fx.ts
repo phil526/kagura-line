@@ -1,5 +1,6 @@
 // Rounds, sparks, gold hit stars, explosions and flashes, drawn as instanced glowing quads.
 import * as THREE from 'three';
+import { CelFx } from './celfx';
 import { glow, orb } from './textures';
 
 /** A 4-point star, for the small gold hit stars. */
@@ -63,6 +64,8 @@ export class Fx {
   private flashK = 0;
   boomLight: THREE.PointLight;
   private boomK = 0;
+  /** Inked flame clumps, shards and floor cracks (0.3.2). */
+  cel: CelFx;
 
   constructor(private scene: THREE.Scene) {
     const MAX = 900;
@@ -76,6 +79,7 @@ export class Fx {
     this.flatGlow = new QuadPool(scene, glow(), 1200, true);
     this.flashLight = new THREE.PointLight(0xffd080, 0, 9, 2); scene.add(this.flashLight);
     this.boomLight = new THREE.PointLight(0xff8030, 0, 16, 2); scene.add(this.boomLight);
+    this.cel = new CelFx(scene);
   }
 
   muzzle(x: number, y: number, z: number, col = 0xffd060) {
@@ -95,17 +99,10 @@ export class Fx {
   }
   explode(x: number, z: number, size = 1) {
     this.boomLight.position.set(x, 2, z); this.boomK = Math.max(this.boomK, 1.2 * size);
-    this.list.push({ x, y: 1, z, vx: 0, vy: 0, vz: 0, life: 0.25, max: 0.25, size: 6 * size, col: new THREE.Color(0xffb050), kind: 'glow', rot: 0, grav: 0 });
-    for (let i = 0; i < 10 * size; i++) {
-      const a = Math.random() * 6.28, s = (2 + Math.random() * 5) * size;
-      const hot = Math.random();
-      this.list.push({ x: x + Math.cos(a) * 0.4, y: 0.8 + Math.random(), z: z + Math.sin(a) * 0.4, vx: Math.cos(a) * s, vy: 1 + Math.random() * 3, vz: Math.sin(a) * s, life: 0.35 + Math.random() * 0.3, max: 0.6, size: (1.0 + Math.random() * 1.2) * size, col: new THREE.Color(hot < 0.3 ? 0xfff0a0 : hot < 0.7 ? 0xff8a30 : 0xe03820), kind: 'glow', rot: 0, grav: -1 });
-    }
-    for (let i = 0; i < 6 * size; i++) {
-      const a = Math.random() * 6.28, s = (1 + Math.random() * 2) * size;
-      this.list.push({ x, y: 1, z, vx: Math.cos(a) * s, vy: 1.5 + Math.random() * 1.5, vz: Math.sin(a) * s, life: 0.9 + Math.random() * 0.6, max: 1.5, size: (1.4 + Math.random()) * size, col: new THREE.Color(0x1a1a1e), kind: 'smoke', rot: Math.random() * 3, grav: -0.5 });
-    }
-    this.sparksAt(x, 1, z, Math.round(12 * size), 0xffc060, 9 * size);
+    // one short hot flash under the cels, then the drawn blast does the rest
+    this.list.push({ x, y: 1, z, vx: 0, vy: 0, vz: 0, life: 0.1, max: 0.1, size: 3.2 * size, col: new THREE.Color(0xffd080), kind: 'glow', rot: 0, grav: 0 });
+    this.cel.boom(x, z, size);
+    this.sparksAt(x, 1, z, Math.round(8 * size), 0xffe0a0, 10 * size);
   }
   /** A puff of dark smoke (damaged machines, a hurt hero). */
   puff(x: number, y: number, z: number, size = 0.6) {
@@ -160,12 +157,13 @@ export class Fx {
       (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, b.life / 0.18);
       if (b.life <= 0) { this.scene.remove(b.line); b.line.geometry.dispose(); (b.line.material as THREE.Material).dispose(); this.bolts.splice(i, 1); }
     }
+    this.cel.update(dt);
     this.flashK = Math.max(0, this.flashK - dt * 18); this.flashLight.intensity = this.flashK * 14;
     this.boomK = Math.max(0, this.boomK - dt * 3); this.boomLight.intensity = this.boomK * 30;
   }
 
   clear() {
-    this.list.length = 0;
+    this.list.length = 0; this.cel.clear();
     for (const c of this.chunks) { this.scene.remove(c.m); c.m.geometry.dispose(); }
     this.chunks.length = 0;
     for (const b of this.bolts) this.scene.remove(b.line);
