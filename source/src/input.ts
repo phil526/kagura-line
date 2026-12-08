@@ -1,3 +1,4 @@
+import { icon } from './icons';
 // Keyboard + mouse, gamepads and touch (twin sticks or a D-pad), merged into one player input.
 import { XBOX } from './platform';
 
@@ -116,9 +117,10 @@ export class Input {
     this.touchDevice = !XBOX && (matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
     if (this.touchDevice) layer.classList.add('used');
     const btns: Record<string, HTMLElement> = {};
-    for (const [k, label, col] of [['roll', 'ROLL', 'blue'], ['pulse', 'PULSE', 'purple'], ['surge', 'SURGE', 'orange']] as const) {
-      const b = document.createElement('div'); b.className = `tbtn tb-${k}`; b.dataset.k = k; b.style.setProperty('--up', `var(--bt-${col})`); b.style.setProperty('--dn', `var(--bt-${col}-on)`);
-      b.innerHTML = `<span>${label}</span>`; layer.appendChild(b); btns[k] = b;
+    // glass hex pads with the painted icon and a cooldown ring (0.4.0; Philip wanted this game off the usual arcade buttons)
+    for (const [k, label] of [['roll', 'ROLL'], ['pulse', 'PULSE'], ['surge', 'SURGE']] as const) {
+      const b = document.createElement('div'); b.className = `tbtn tb-${k}`; b.dataset.k = k;
+      b.innerHTML = `<i class="hx"></i><img src="${icon(k)}" alt=""><i class="cd"></i><i class="ring"></i><span>${label}</span>`; layer.appendChild(b); btns[k] = b;
     }
     const R = 56;
     const place = (s: TouchStick) => {

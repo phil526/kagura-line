@@ -56,8 +56,14 @@ export class LevelView {
 
   constructor(public lv: Level) {
     const z = lv.zone.key, W = lv.W, H = lv.H;
-    const floorMat = (n: number) => this.m(new THREE.MeshPhongMaterial({ map: swatch(z, n), vertexColors: true, shininess: z === 'docks' ? 110 : 70, specular: new THREE.Color(z === 'docks' ? 0x4a5a66 : n === 3 ? 0x3a4a50 : 0x26292e) }));
-    const wallMat = (n: number) => this.m(new THREE.MeshLambertMaterial({ map: swatch(z, n), vertexColors: true }));
+    // 0.4.0: the painted rust plates pulled towards the reference's cold grey-teal concrete (Philip: no pink shading)
+    const cold = <T extends THREE.Material>(m: T, keep = 0.38): T => {
+      m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        { float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(l) * vec3(0.86, 1.0, 1.04), diffuseColor.rgb, ${keep.toFixed(2)}); }`); };
+      m.customProgramCacheKey = () => 'cold' + keep; return m;
+    };
+    const floorMat = (n: number) => cold(this.m(new THREE.MeshPhongMaterial({ map: swatch(z, n), vertexColors: true, shininess: z === 'docks' ? 110 : 70, specular: new THREE.Color(z === 'docks' ? 0x4a5a66 : n === 3 ? 0x3a4a50 : 0x26292e) })));
+    const wallMat = (n: number) => cold(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, n), vertexColors: true })), 0.45);
     const floors = [new Builder(), new Builder(), new Builder()];
     const wallsA = new Builder(), wallsB = new Builder(), caps = new Builder(), blocks = new Builder(), blockTops = new Builder();
     const wallH = lv.zone.wallH, lowH = 0.55, FS = CELL * 2; // floor swatch spans 2x2 cells
@@ -68,7 +74,7 @@ export class LevelView {
     const lampCols = allLamps.map(l => lv.zone.lamps[l.col]);
     const bounce = (x: number, zz: number, y = 0): number[] => {
       let r = 0, g = 0, b = 0;
-      allLamps.forEach((l, i) => { const d = Math.hypot(l.x - x, l.z - zz, (l.y - y) * 0.6); if (d < 9) { const k = (1 - d / 9) ** 2 * 0.75; r += lampCols[i][0] * k; g += lampCols[i][1] * k; b += lampCols[i][2] * k; } });
+      allLamps.forEach((l, i) => { const d = Math.hypot(l.x - x, l.z - zz, (l.y - y) * 0.6); if (d < 9) { const k = (1 - d / 9) ** 2 * 0.4; r += lampCols[i][0] * k; g += lampCols[i][1] * k; b += lampCols[i][2] * k; } });
       return [r, g, b];
     };
     const lit = (c: number[], x: number, zz: number, y = 0) => { const b = bounce(x, zz, y); return [c[0] * (0.82 + b[0]), c[1] * (0.82 + b[1]), c[2] * (0.82 + b[2])]; };
@@ -124,9 +130,9 @@ export class LevelView {
     floors.forEach((f, i) => add(f.mesh(floorMat(i + 1))));
     add(wallsA.mesh(wallMat(4)));
     add(wallsB.mesh(wallMat(5)));
-    add(caps.mesh(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9), vertexColors: true, color: 0x555555 }))));
+    add(caps.mesh(cold(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9), vertexColors: true, color: 0x555555 })), 0.45)));
     add(blocks.mesh(wallMat(5)));
-    add(blockTops.mesh(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9), vertexColors: true }))));
+    add(blockTops.mesh(cold(this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9), vertexColors: true })), 0.45)));
     // ---- props
     for (const p of lv.props) if (!p.dead) { const o = this.propMesh(p); this.group.add(o); this.props.push({ prop: p, obj: o }); }
     // ---- doors
@@ -150,7 +156,7 @@ export class LevelView {
     const lamps = [...lv.rooms.flatMap(r => r.lamps), ...lv.corridorLamps];
     for (const l of lamps) {
       const col = new THREE.Color(...lv.zone.lamps[l.col]);
-      pool(l.x, l.z, col, 7.5, 0.16);
+      pool(l.x, l.z, col, 7.5, 0.08);
 
     }
     // ---- lift pad
@@ -183,7 +189,7 @@ export class LevelView {
       return p.h > 1.4 ? 'KLX_crateTall' : 'KLX_crate';
     };
     const name = pick();
-    const part = has(name) ? buildPart(name, { ink: 0.03 }) : null;
+    const part = has(name) ? buildPart(name, { ink: 0.045 }) : null;
     if (part) {
       if (p.kind === 'long' && p.d > p.w) part.rotation.y = Math.PI / 2;
       else if (p.kind !== 'long' && p.kind !== 'drum') part.rotation.y = p.rot;

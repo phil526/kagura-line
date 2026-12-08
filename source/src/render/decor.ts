@@ -91,7 +91,7 @@ function train(): THREE.Texture {
   const c = document.createElement('canvas'); c.width = 512; c.height = 64;
   const g = c.getContext('2d')!;
   g.fillStyle = '#0c0e14'; g.fillRect(0, 10, 512, 44);
-  for (let i = 0; i < 20; i++) { g.fillStyle = i % 5 === 2 ? '#ff60b0' : '#ffe0a0'; g.fillRect(10 + i * 25, 20, 16, 14); }
+  for (let i = 0; i < 20; i++) { g.fillStyle = i % 5 === 2 ? '#e8b030' : '#ffe0a0'; g.fillRect(10 + i * 25, 20, 16, 14); }
   g.fillStyle = '#40e8ff'; g.fillRect(0, 44, 512, 3);
   trainTex = new THREE.CanvasTexture(c); trainTex.colorSpace = THREE.SRGBColorSpace;
   return trainTex;
@@ -171,7 +171,7 @@ export function zoneDecor(group: THREE.Group, lv: Level, tallFaces: { cx: number
     const col = new THREE.Color(...lv.zone.lamps[l.col]);
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 2.1, l.y, 20, 1, true), own(shaftMat(col, 0.2) as any));
     m.position.set(l.x, l.y / 2, l.z); group.add(m);
-    shafts.push({ m, lamp: l, base: 0.2 });
+    shafts.push({ m, lamp: l, base: 0.1 });
     if (zk === 'docks' || zk === 'transit') {
       const rf = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 4.5), own(new THREE.MeshBasicMaterial({ map: streak(), color: col, transparent: true, opacity: zk === 'docks' ? 0.16 : 0.09, blending: THREE.AdditiveBlending, depthWrite: false })));
       rf.rotation.x = -Math.PI / 2; rf.position.set(l.x, 0.035, l.z + 2.4); rf.rotation.z = Math.PI; group.add(rf);

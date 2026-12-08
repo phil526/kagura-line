@@ -24,7 +24,7 @@ const DEFS: Record<FoeType, FoeDef> = {
   turret: { hp: 110, r: 0.8, speed: 0, score: 300, surge: 12 },
   boss: { hp: 3200, r: 2.2, speed: 1.6, score: 10000, surge: 0 },
 };
-const ROUND_COL = { pink: 0xff4fa0, amber: 0xffa030, violet: 0xa060ff, cyan: 0x40e8ff, red: 0xff3030 };
+const ROUND_COL = { pink: 0xff7a4a, amber: 0xffa030, violet: 0xb49cff, cyan: 0x40e8ff, red: 0xff3030 };
 
 export interface Foe {
   type: FoeType; x: number; z: number; vx: number; vz: number; yaw: number;
@@ -151,7 +151,7 @@ export class Game {
     if (this.chainT > 0) { this.chainT -= dt; if (this.chainT <= 0) this.chain = 0; }
     this.shake = Math.max(0, this.shake - dt * 2.5);
     // draw
-    const spawnFx = this.spawns.map(s => ({ x: s.x, z: s.z, k: 1 - s.t / 0.9, col: s.champion ? 0xffd040 : 0xff3a6a }));
+    const spawnFx = this.spawns.map(s => ({ x: s.x, z: s.z, k: 1 - s.t / 0.9, col: s.champion ? 0xffd040 : 0xff6a2a }));
     this.fx.draw(dt, this.cam, this.rounds, this.myRounds, spawnFx);
     const p = this.p;
     let laser = 0; while (laser < 9 && !this.level.blocksShot(p.x + Math.sin(p.shotYaw) * laser, p.z + Math.cos(p.shotYaw) * laser)) laser += 0.5;
@@ -166,10 +166,11 @@ export class Game {
   lampK = 1;
 
   private updateDebris(dt: number) {
+    while (this.debris.length > 70) { const d = this.debris.shift()!; this.scene.remove(d.o); }
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i]; d.life -= dt;
       d.vy -= 18 * dt; d.o.position.x += d.vx * dt; d.o.position.y += d.vy * dt; d.o.position.z += d.vz * dt;
-      if (d.o.position.y < 0.15) { d.o.position.y = 0.15; d.vy *= -0.3; d.vx *= 0.55; d.vz *= 0.55; d.sx *= 0.5; d.sz *= 0.5; }
+      if (d.o.position.y < 0.15) { d.o.position.y = 0.15; d.vy *= -0.3; d.vx *= 0.55; d.vz *= 0.55; d.sx *= 0.5; d.sz *= 0.5; if (Math.abs(d.vy) < 1) { d.vy = 0; d.vx *= 0.8; d.vz *= 0.8; d.sx *= 0.3; d.sz *= 0.3; } }
       d.o.rotation.x += d.sx * dt; d.o.rotation.z += d.sz * dt;
       if (d.life < 0.4) d.o.scale.multiplyScalar(1 - dt * 5);
       if (d.life <= 0) { this.scene.remove(d.o); this.debris.splice(i, 1); }
@@ -361,14 +362,14 @@ export class Game {
       e.obj.scale.setScalar(1 + (0.5 - e.t) * 0.6);
       if (e.t <= 0) {
         this.scene.remove(e.obj); this.echoes.splice(i, 1);
-        this.fx.explode(e.x, e.z, 0.9); this.fx.ring(e.x, e.z, 3.2, 0xffb0e0, 0.4); audio.play('echo'); audio.play('boom', 0.35, 1.3);
+        this.fx.explode(e.x, e.z, 0.9); this.fx.ring(e.x, e.z, 3.2, 0xd8f0ff, 0.4); audio.play('echo'); audio.play('boom', 0.35, 1.3);
         for (const f of this.foes) if (!f.dead && f.enter <= 0 && Math.hypot(f.x - e.x, f.z - e.z) < 3 + f.r) this.damage(f, 45, 0, 0);
         this.amb2.mark(0, e.x, e.z, 2.6);
       }
     }
   }
   private dropEcho(x: number, z: number) {
-    const ghost = makeHero(new THREE.MeshBasicMaterial({ color: 0xffb0e0, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const ghost = makeHero(new THREE.MeshBasicMaterial({ color: 0xc8e8ff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
     poseBiped(ghost, this.time, 6, this.p.aimYaw, this.p.moveYaw, {});
     ghost.root.position.set(x, 0, z); ghost.root.scale.setScalar(1.25);
     this.scene.add(ghost.root);
@@ -489,6 +490,7 @@ export class Game {
       }
     }
     this.waveTotal = this.waves.length;
+    if (r.kind !== 'boss') this.ev.banner('LOCKDOWN', `${this.waveTotal} WAVE${this.waveTotal === 1 ? '' : 'S'}`);
     this.spawnWave(r);
   }
 
@@ -513,7 +515,7 @@ export class Game {
     r.cleared = true; this.waveRoom = null; this.status = '';
     if (r.doorOut >= 0) { this.level.doors[r.doorOut].open = true; audio.play('door'); }
     audio.play('clear', 0.8);
-    if (r.kind === 'lift') { this.level.lift.active = true; this.ev.radio(['Deck is clear. The lift is live: step on the pad.']); }
+    if (r.kind === 'lift') { this.level.lift.active = true; this.ev.radio(['Deck is clear. The lift is live: step on the pad.']); this.ev.banner('LIFT LIVE', 'STEP ON THE PAD'); }
     else if (r.kind !== 'boss') { const lines = ['Room clear. Door is open, keep climbing.', 'Clear. Next door is unlocked.', 'Quiet again. Move up.', 'That is all of them. Door open.']; this.ev.radio([lines[Math.floor(Math.random() * lines.length)]]); }
     this.score += 250;
   }
@@ -521,7 +523,7 @@ export class Game {
   private updateSpawns(dt: number) {
     for (let i = this.spawns.length - 1; i >= 0; i--) {
       const s = this.spawns[i]; s.t -= dt;
-      if (s.t <= 0) { this.spawns.splice(i, 1); this.addFoe(s.type, s.x, s.z, this.waveRoom, s.champion); this.fx.ring(s.x, s.z, 1.6, 0xff3a6a, 0.3); }
+      if (s.t <= 0) { this.spawns.splice(i, 1); this.addFoe(s.type, s.x, s.z, this.waveRoom, s.champion); this.fx.ring(s.x, s.z, 1.6, 0xff6a2a, 0.3); }
     }
   }
 
@@ -706,7 +708,7 @@ export class Game {
     for (const o of pieces.slice(0, big ? 10 : 6)) {
       this.scene.attach(o);
       const a = Math.random() * 6.28, v = (big ? 5 : 3.5) * (0.5 + Math.random());
-      this.debris.push({ o, vx: Math.cos(a) * v, vy: 4 + Math.random() * 5, vz: Math.sin(a) * v, sx: (Math.random() - 0.5) * 14, sz: (Math.random() - 0.5) * 14, life: 1.1 + Math.random() * 0.6 });
+      this.debris.push({ o, vx: Math.cos(a) * v, vy: 4 + Math.random() * 5, vz: Math.sin(a) * v, sx: (Math.random() - 0.5) * 14, sz: (Math.random() - 0.5) * 14, life: 10 + Math.random() * 4 }); // the parts stay on the deck, like the reference
       o.traverse(q => { const m = q as THREE.Mesh; if (m.isMesh && m.userData.base) m.material = m.userData.base; });
     }
   }
@@ -1014,14 +1016,15 @@ export class Game {
       lamp.f = n > 1.2 ? 0.15 : n < -1.6 ? 0.4 : 1;
     }
     // lockdown: the room's lamps run emergency red and pulse with the beacons
-    const red = this.alarm * (0.55 + 0.45 * Math.max(0, Math.sin(t * 7)));
+    // (0.4.0: much gentler, a warm red wash on top of the cold lamps tinted the whole room pink)
+    const red = this.alarm * 0.3 * (0.6 + 0.4 * Math.max(0, Math.sin(t * 7)));
     this.lights.forEach((l, i) => {
       const lamp = lamps[i];
       if (!lamp) { l.intensity = 0; return; }
       l.position.set(lamp.x, 3.4, lamp.z);
       const c = this.zone.lamps[lamp.col];
-      l.color.setRGB(c[0] + (1 - c[0]) * red, c[1] * (1 - red * 0.8), c[2] * (1 - red * 0.8));
-      l.intensity = 34 * this.lampK * (lamp.f ?? 1) * (0.94 + Math.sin(t * 13 + i * 7) * 0.02 * (lamp.col === 1 ? 3 : 1));
+      l.color.setRGB(c[0] + (1 - c[0]) * red, c[1] + (0.38 - c[1]) * red, c[2] + (0.28 - c[2]) * red);
+      l.intensity = 24 * this.lampK * (lamp.f ?? 1) * (0.94 + Math.sin(t * 13 + i * 7) * 0.02 * (lamp.col === 1 ? 3 : 1));
       l.distance = 15;
     });
     this.amb.intensity += ((0.62 + (this.floor / 6) * 0.4) * (1 - this.alarm * 0.25) - this.amb.intensity) * 0.1;

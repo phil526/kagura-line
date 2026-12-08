@@ -71,7 +71,7 @@ export const ZONE_PAINT: Record<ZoneKey, Record<string, Paint>> = {
     crawler: { KL_Paint: 0xc89030 }, hauler: { KL_Paint: 0xd85a2a }, picket: {}, gull: {}, turret: {}, boss: {},
   },
   transit: {
-    any: { KL_Shell: 0xf2f2f6, KL_Trim: 0xff4fa0, KL_Dark: 0x30344a },
+    any: { KL_Shell: 0xf2f2f6, KL_Trim: 0xe8b020, KL_Dark: 0x30344a },
     crawler: { KL_Paint: 0xe4e4ec }, hauler: { KL_Paint: 0x3a7ad8 }, picket: {}, gull: {}, turret: {}, boss: {},
   },
   servers: {
@@ -110,7 +110,7 @@ export function buildPart(name: string, opts: { paint?: Paint; ink?: number; ink
   const pieces = kit.get(name);
   if (!pieces) return null;
   const g = new THREE.Group();
-  const w = opts.ink ?? 0.025;
+  const w = opts.ink ?? 0.038;
   for (const pc of pieces) {
     const col = opts.paint?.[pc.mat] ?? pc.col;
     const mesh = new THREE.Mesh(pc.geo, toonMat(col, pc.emit ? (opts.paint?.[pc.mat] ?? pc.emit) : 0));

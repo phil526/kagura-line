@@ -13,20 +13,26 @@
 <canvas id="game"></canvas>
 <div id="title"><div id="logo"><img id="logoimg" alt=""><b>KAGURA</b><b>LINE</b><i>カグラ・ライン · CLIMB THE TETHER</i></div><div id="isub"></div><div id="press"><b>PRESS START</b><i id="pressbest"></i></div><div id="skiphint">PRESS ANY BUTTON TO SKIP</div><div id="ver"></div></div>
 <div id="hud">
-  <div id="tl"><div id="floor"></div><div id="zone"></div><div id="score"></div></div>
+  <div id="tl" class="frame"><div id="floor"></div><div id="zone"></div><div id="score"></div></div>
   <div id="status"></div>
   <div id="bossbar"><span>WARDEN CORE</span><div><b id="bossfill"></b></div></div>
-  <canvas id="minimap" width="168" height="120"></canvas>
-  <div id="chain"></div>
+  <div id="mapwrap" class="frame"><canvas id="minimap" width="336" height="240"></canvas><i id="maptag">DECK MAP</i></div>
+  <div id="chain"><b id="chainn"></b><i>CHAIN</i><u id="chainline"></u></div>
   <div id="bl">
-    <img id="portrait" alt="">
-    <div id="bars">
-      <div class="row"><span>HP</span><div class="bar"><b id="hpbar"></b></div><em id="hpnum"></em></div>
-      <div class="row" id="pulse"><span>PULSE</span><div class="bar"><b id="pulsebar"></b></div></div>
-      <div class="row" id="surge"><span>SURGE</span><div class="bar"><b id="surgebar"></b></div></div>
+    <div id="pwrap" class="frame"><img id="portrait" alt=""><i id="pstatic"></i></div>
+    <div id="bars" class="frame">
+      <div class="row"><span>HP</span><div class="bar seg10"><b id="hpbar"></b></div><em id="hpnum"></em><span id="shieldd"></span></div>
+      <div class="row" id="pulse"><span>PULSE</span><div class="bar seg5"><b id="pulsebar"></b></div></div>
+      <div class="row" id="surge"><span>SURGE</span><div class="bar seg10"><b id="surgebar"></b></div></div>
+    </div>
+    <div id="tiles">
+      <div class="tile" id="t-pulse"><img alt=""><s></s><kbd data-kb="Q" data-pad="LB"></kbd></div>
+      <div class="tile" id="t-surge"><img alt=""><s></s><kbd data-kb="E" data-pad="RB"></kbd></div>
+      <div class="tile" id="t-roll"><img alt=""><s></s><kbd data-kb="SPACE" data-pad="A"></kbd></div>
     </div>
   </div>
-  <div id="power"></div>
+  <div id="weapon" class="frame"><div id="wtop"><img id="wicon" alt=""><div><span id="wname"></span><b id="wtime"></b></div></div><div id="wbar"><u></u></div><div id="slots"></div></div>
+  <div id="edge"></div>
   <div id="radio"><img id="radioface" alt=""><div><span id="radioname">DISPATCH</span><p id="radiotext"></p></div></div>
   <div id="pausebtn">II</div>
 </div>
