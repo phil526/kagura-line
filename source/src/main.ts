@@ -16,7 +16,7 @@ import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 

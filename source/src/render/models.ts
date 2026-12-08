@@ -87,19 +87,25 @@ export function toonMat(hex: number, emissive = 0): THREE.MeshToonMaterial {
 export type Paint = Partial<Record<string, number>>;
 /** The machines' paint per zone (Philip: "rusty dock bots, clean white transit droids, green-lit server crawlers"). */
 export const ZONE_PAINT: Record<ZoneKey, Record<string, Paint>> = {
+  // 0.8.2 (Philip: "does the characters colours match the tone of the game?" -> "go ahead"): grim industrial machines.
+  // Worn gunmetal and dirty off-white with rust and grime, hazard yellow only as small stripes, and one danger
+  // colour (hot amber, DANGER below) for every eye, core and screen. No pink or purple anywhere.
   docks: {
-    any: { KL_Shell: 0xcfc2a8, KL_Trim: 0xe8b020 },
-    crawler: { KL_Paint: 0xc89030 }, hauler: { KL_Paint: 0xd85a2a }, picket: {}, gull: {}, turret: {}, boss: {},
+    any: { KL_Shell: 0x8c857a, KL_Trim: 0x8a7032, KL_Metal: 0x3c4046, KL_Dark: 0x141518, KL_Dark2: 0x24262a, KL_Steel: 0x34373c, KL_SteelDark: 0x1a1b1e, KL_Hazard: 0x9c7a26, KL_GunMetal: 0x1c1d20 },
+    crawler: { KL_Paint: 0x6e4428 }, hauler: { KL_Paint: 0x6a4630, KL_Shell: 0x7a756c }, picket: { KL_Shell: 0x76736c }, gull: { KL_Shell: 0x6e6c68 }, turret: {}, boss: {},
   },
   transit: {
-    any: { KL_Shell: 0xf2f2f6, KL_Trim: 0xe8b020, KL_Dark: 0x30344a },
-    crawler: { KL_Paint: 0xe4e4ec }, hauler: { KL_Paint: 0x3a7ad8 }, picket: {}, gull: {}, turret: {}, boss: {},
+    any: { KL_Shell: 0x9a9ca0, KL_Trim: 0x8a7032, KL_Metal: 0x3a3e46, KL_Dark: 0x15171b, KL_Dark2: 0x252830, KL_Steel: 0x363a42, KL_SteelDark: 0x1a1c20, KL_Hazard: 0x9c7a26, KL_GunMetal: 0x1c1d20 },
+    crawler: { KL_Paint: 0x5c6068 }, hauler: { KL_Paint: 0x464e5a, KL_Shell: 0x84868a }, picket: { KL_Shell: 0x84868c }, gull: { KL_Shell: 0x76787e }, turret: {}, boss: {},
   },
   servers: {
-    any: { KL_Shell: 0xa8bcb4, KL_Trim: 0x40ffb0, KL_Dark: 0x1e2e2c },
-    crawler: { KL_Paint: 0x2f7a62 }, hauler: { KL_Paint: 0x2a5a56 }, picket: {}, gull: {}, turret: {}, boss: {},
+    any: { KL_Shell: 0x7c8684, KL_Trim: 0x7a6a34, KL_Metal: 0x343c3c, KL_Dark: 0x121616, KL_Dark2: 0x1e2626, KL_Steel: 0x30383a, KL_SteelDark: 0x181c1e, KL_Hazard: 0x8e7426, KL_GunMetal: 0x1a1c1e },
+    crawler: { KL_Paint: 0x3a4c46 }, hauler: { KL_Paint: 0x3c4846, KL_Shell: 0x6e7876 }, picket: { KL_Shell: 0x6c7472 }, gull: { KL_Shell: 0x646c6a }, turret: {}, boss: {},
   },
 };
+/** Every machine's eyes, cores and screens: one hot amber, so threats read at a glance in the dark. */
+export const DANGER = 0xff7a18;
+export const EYES = ['KL_EyeMagenta', 'KL_EyeCyan', 'KL_EyeGreen', 'KL_EyePink', 'KL_EyeAmber', 'KL_EyeViolet', 'KL_Glass'];
 export const GOLD = 0xffc030;
 
 const INK = new THREE.MeshBasicMaterial({ color: 0x0a0a10, side: THREE.BackSide });

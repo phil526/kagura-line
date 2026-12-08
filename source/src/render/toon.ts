@@ -1,7 +1,7 @@
 // Characters: the Blender parts (models.ts) on joint groups posed by code each frame, shaded in two flat tones
 // with an ink outline (the 90s cel look). Falls back to the 0.1.0 primitive models if the GLB fails to load.
 import * as THREE from 'three';
-import { buildPart, GOLD, has, inkMat, modelsReady, toonMat, ZONE_PAINT, type Paint } from './models';
+import { buildPart, DANGER, EYES, GOLD, has, inkMat, modelsReady, toonMat, ZONE_PAINT, type Paint } from './models';
 import * as prim from './primitives';
 import { CourierModel, courierSource } from './courier';
 import { ramp } from './textures';
@@ -262,7 +262,8 @@ function paintFor(type: string, look: Look): Paint {
   const z = ZONE_PAINT[look.zone];
   const p: Paint = { ...z.any, ...(z[type] ?? {}) };
   // 0.5.0: muted, worn paint like the reference's machines (Philip: "more realistic and authentic")
-  for (const k of Object.keys(p)) { const c = new THREE.Color(p[k]!); const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.lerp(new THREE.Color(l, l, l), 0.4).multiplyScalar(0.9); p[k] = c.getHex(); }
+  for (const k of Object.keys(p)) { const c = new THREE.Color(p[k]!); const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.lerp(new THREE.Color(l, l, l), 0.25).multiplyScalar(0.95); p[k] = c.getHex(); }
+  for (const e of EYES) p[e] = DANGER;
   if (look.champion) { p.KL_Trim = GOLD; p.KL_Dark2 = 0x8a6a20; }
   return p;
 }
