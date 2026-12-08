@@ -15,7 +15,7 @@ import { skinButtons } from './buttons';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -84,7 +84,10 @@ function newGame() {
   input.playerPos = () => game.p;
 }
 
-function music(name: SongName | null) { audio.song(name); }
+function music(name: SongName | null) {
+  audio.song(name);
+  audio.ambience(name === 'docks' || name === 'title' ? 'rain' : name === 'transit' ? 'rain' : null, name === 'docks' ? 0.3 : name === 'title' ? 0.22 : 0.07);
+}
 function zoneSong(): SongName { const z = zoneOf(game.floor); return z.boss ? 'boss' : z.zone.key; }
 
 function startRun(floor: number) {
@@ -170,7 +173,7 @@ function showDead() {
   save.best = Math.max(save.best, game.score); save.bestFloor = Math.max(save.bestFloor, game.floor + 1); store();
   music(null);
   menu.show(DEATH_TITLE, `${DEATH_SUB}<br>FLOOR ${game.floor + 1} · SCORE ${game.score}`, [
-    { label: 'RETRY FLOOR', act: () => startRun(game.floor) },
+    { label: 'RETRY FLOOR', act: () => { startRun(game.floor); audio.play('reprint'); } },
     { label: 'QUIT TO TITLE', act: showTitle },
   ]);
 }
@@ -269,6 +272,6 @@ async function boot() {
   else if (qs.has('nointro') || (save.seenIntro && !qs.has('intro'))) showPress();
   else playIntro();
   requestAnimationFrame(frame);
-  (window as any).__kl = { get game() { return game; }, startRun, input, save, title, showPress, playIntro };
+  (window as any).__kl = { get game() { return game; }, startRun, input, save, title, showPress, playIntro, audio };
 }
 boot().catch(e => { const l = document.getElementById('loading'); if (l) l.textContent = 'Could not start: ' + (e as Error).message; throw e; });

@@ -1,5 +1,7 @@
-// Sound: effects worked out once into buffers (the PALAX toolkit) and a synth score played by a step sequencer.
-// Temporary until recorded sounds are chosen; nothing here is a recording.
+// Sound (0.3.0): recorded effects and soundtrack made in Higgsfield (Mirelo takes for effects, ElevenLabs instrumentals
+// for music). Effects are shaped into one-shots by tools/audio/shape.py and inlined; music streams from music/*.mp3 next
+// to index.html through two <audio> elements, crossfaded at the loop. The old synth effects and step-sequencer score stay
+// as the fallback (a file that fails to load or decode), and the PALAX menu tick and three-bell chime stay synth.
 import { type Buf, SR, amp, decay, drive, fade, filt, fm, grains, mix, noise, norm, osc, pluck, rng, slide, clang, comb } from './palaxdsp';
 import { CHIME_LEVEL, menuChime, menuTick } from './chimes';
 
@@ -39,7 +41,21 @@ function makeSfx(): Record<string, Buf> {
   };
 }
 
-const VOL: Record<string, number> = { shot: 0.22, shotBig: 0.3, foeShot: 0.22, foeRing: 0.3, hit: 0.2, clank: 0.25, boom: 0.7, pop: 0.45, roll: 0.3, hurt: 0.55, pulse: 0.6, surge: 0.75, zap: 0.35, pickup: 0.45, door: 0.4, alarm: 0.35, lift: 0.5, bite: 0.4, charge: 0.35, spawn: 0.18, tick: CHIME_LEVEL.tick, chime: CHIME_LEVEL.chime, static: 0.3, thunder: 0.8, slam: 0.85, sting: 0.7, bike: 0.55, tape: 0.3 };
+// recorded effects: name -> data URL; shot1..shot4 are variants of 'shot'
+const REC = import.meta.glob('../../assets/sfx/*.mp3', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
+function b64ToBuf(url: string): ArrayBuffer {
+  const bin = atob(url.slice(url.indexOf(',') + 1)); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u.buffer;
+}
+const TRACKS = ['title', 'docks', 'transit', 'servers', 'boss', 'end'];
+
+const VOL: Record<string, number> = { shot: 0.22, shotBig: 0.3, foeShot: 0.22, foeRing: 0.3, hit: 0.2, clank: 0.25, boom: 0.7, pop: 0.45, roll: 0.3, hurt: 0.55, pulse: 0.6, surge: 0.75, zap: 0.35, pickup: 0.45, door: 0.4, alarm: 0.35, lift: 0.5, bite: 0.4, charge: 0.35, spawn: 0.18, tick: CHIME_LEVEL.tick, chime: CHIME_LEVEL.chime, static: 0.3, thunder: 0.8, slam: 0.85, sting: 0.7, bike: 0.55, tape: 0.3,
+  // new with the recorded set (0.3.0)
+  rail: 0.6, drone: 0.4, shieldBreak: 0.5, shieldOn: 0.4, slip: 0.5, echo: 0.5, overclock: 0.45, step: 0.12, skid: 0.3, skitter: 0.2,
+  stomp: 0.45, gull: 0.25, turret: 0.25, shells: 0.18, twirl: 0.35, reprint: 0.6, clear: 0.4 };
+/** Recorded takes sit a little hotter than the synth ones: scale them so the mix holds. */
+const REC_TRIM: Record<string, number> = { shot: 0.75, hit: 0.8, foeShot: 0.8, boom: 0.9, thunder: 1, sting: 0.9 };
 
 export class Audio {
   ctx: AudioContext | null = null;
@@ -48,6 +64,10 @@ export class Audio {
   sfxVol = 0.8; musVol = 0.6;
   private last: Record<string, number> = {};
   private music: Music | null = null;
+  private rec: Record<string, AudioBuffer[]> = {};
+  private files: FileMusic | null = null;
+  private amb: { src: AudioBufferSourceNode; g: GainNode; name: string } | null = null;
+  private wantAmb: string | null = null;
 
   /** Must run inside a user gesture the first time. */
   unlock() {
@@ -61,27 +81,112 @@ export class Audio {
       const raw = makeSfx();
       for (const [k, b] of Object.entries(raw)) { const ab = this.ctx.createBuffer(1, b.length, SR); ab.copyToChannel(b as Float32Array<ArrayBuffer>, 0); this.bufs[k] = ab; }
       this.music = new Music(this.ctx, this.musGain);
+      this.files = new FileMusic(this.ctx, this.musGain, name => this.music?.play(name as SongName));
+      this.loadRec();
     }
+    this.files?.prime();
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
+  private loadRec() {
+    const ctx = this.ctx!;
+    for (const [path, url] of Object.entries(REC)) {
+      const file = path.slice(path.lastIndexOf('/') + 1, -4), name = file.replace(/\d+$/, '');
+      let data: ArrayBuffer; try { data = b64ToBuf(url); } catch { continue; }
+      const done = (b: AudioBuffer) => { (this.rec[name] ||= []).push(b); if (name === this.wantAmb) this.ambience(name); };
+      try { const p = ctx.decodeAudioData(data, done, () => {}); if (p && (p as Promise<AudioBuffer>).catch) (p as Promise<AudioBuffer>).catch(() => {}); } catch { /* keep the synth one */ }
+    }
+  }
+  /** A looping bed (rain on the docks); null stops it. */
+  ambience(name: string | null, vol = 0.35) {
+    this.wantAmb = name;
+    if (!this.ctx) return;
+    if (this.amb && this.amb.name === name) return;
+    if (this.amb) { const a = this.amb; a.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.4); setTimeout(() => { try { a.src.stop(); } catch { /* gone */ } }, 1500); this.amb = null; }
+    const b = name ? this.rec[name]?.[0] : null; if (!b || !name) return;
+    const src = this.ctx.createBufferSource(); src.buffer = b; src.loop = true;
+    const g = this.ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.6);
+    src.connect(g); g.connect(this.sfxGain); src.start();
+    this.amb = { src, g, name };
   }
   setVol(s: number, m: number) { this.sfxVol = s; this.musVol = m; if (this.ctx) { this.sfxGain.gain.value = s; this.musGain.gain.value = m * 0.5; } }
   play(name: string, vol = 1, rate = 1, pan = 0) {
-    if (!this.ctx || !this.bufs[name]) return;
+    const recs = this.rec[name];
+    if (!this.ctx || (!this.bufs[name] && !recs)) return;
     const now = this.ctx.currentTime;
     if (this.last[name] && now - this.last[name] < 0.03) return; // no machine-gun stacking
     this.last[name] = now;
-    const s = this.ctx.createBufferSource(); s.buffer = this.bufs[name]; s.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
-    const g = this.ctx.createGain(); g.gain.value = (VOL[name] ?? 0.4) * vol;
+    const s = this.ctx.createBufferSource(); s.buffer = recs ? recs[Math.floor(Math.random() * recs.length)] : this.bufs[name]; s.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
+    const g = this.ctx.createGain(); g.gain.value = (VOL[name] ?? 0.4) * vol * (recs ? REC_TRIM[name] ?? 1 : 1);
     let node: AudioNode = g;
     if (pan && this.ctx.createStereoPanner) { const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); g.connect(p); node = p; }
     s.connect(g); node.connect(this.sfxGain); s.start();
   }
-  song(name: SongName | null) { this.music?.play(name); }
+  song(name: SongName | null) { if (this.files) this.files.play(name); else this.music?.play(name); }
+  /** True once a recorded effect has loaded (tests). */
+  get recorded() { return Object.keys(this.rec).length; }
   duck(on: boolean) { if (this.ctx) this.musGain.gain.setTargetAtTime(on ? this.musVol * 0.2 : this.musVol * 0.5, this.ctx.currentTime, 0.2); }
   update() { this.music?.schedule(); }
 }
 
-// --------------------------------------------------------------------- music
+// --------------------------------------------------------------------- recorded music
+/** Two <audio> elements per the Toll Breakers recipe: the playing one hands over to the other a little before the end,
+ *  so a track never stops at its loop. A track that fails to load falls back to the synth score. */
+class FileMusic {
+  private els: { el: HTMLAudioElement; g: GainNode | null }[] = [];
+  private cur: { name: string; slot: number; crossing: boolean } | null = null;
+  private failed = new Set<string>();
+  private timer = 0;
+  private fade = 2.5;
+  constructor(private ctx: AudioContext, private out: GainNode, private fallback: (name: string | null) => void) {
+    for (let i = 0; i < 2; i++) {
+      const el = document.createElement('audio'); el.preload = 'auto'; el.crossOrigin = 'anonymous';
+      let g: GainNode | null = null;
+      try { const src = ctx.createMediaElementSource(el); g = ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(out); } catch { g = null; el.volume = 0; }
+      el.addEventListener('error', () => { const n = this.cur?.name; if (n && el.src.includes('/' + n + '.mp3')) { this.failed.add(n); this.cur = null; this.fallback(n); } });
+      this.els.push({ el, g });
+    }
+  }
+  /** iOS lets an element play later only if it was started inside a tap once: start both, silent, right away. */
+  private primed = false;
+  prime() {
+    if (this.primed) return; this.primed = true;
+    for (const o of this.els) { if (!o.el.src) o.el.src = 'music/title.mp3'; const p = o.el.play(); if (p && p.then) p.then(() => { if (!this.cur || this.els[this.cur.slot] !== o) o.el.pause(); }).catch(() => {}); }
+  }
+  private vol(o: { el: HTMLAudioElement; g: GainNode | null }, v: number, secs: number) {
+    if (o.g) { const t = this.ctx.currentTime; o.g.gain.cancelScheduledValues(t); o.g.gain.setValueAtTime(o.g.gain.value, t); o.g.gain.linearRampToValueAtTime(v, t + Math.max(0.01, secs)); }
+    else o.el.volume = Math.max(0, Math.min(1, v));
+  }
+  play(name: string | null) {
+    if (name && this.cur && this.cur.name === name) return;
+    if (this.cur) { const o = this.els[this.cur.slot]; this.vol(o, 0, 0.8); const e = o.el; setTimeout(() => { if (!this.cur || this.els[this.cur.slot].el !== e) e.pause(); }, 900); }
+    this.cur = null;
+    if (!name) { this.fallback(null); return; }
+    if (this.failed.has(name) || !TRACKS.includes(name)) { this.fallback(name); return; }
+    this.fallback(null);
+    const slot = this.els.findIndex(o => o.el.paused) >= 0 ? this.els.findIndex(o => o.el.paused) : 0;
+    this.start(name, slot, 0.6);
+    if (!this.timer) this.timer = window.setInterval(() => this.tick(), 200);
+  }
+  private start(name: string, slot: number, fadeIn: number) {
+    const o = this.els[slot]; const url = 'music/' + name + '.mp3';
+    if (!o.el.src.endsWith(url)) o.el.src = url;
+    try { o.el.currentTime = 0; } catch { /* not loaded yet */ }
+    this.vol(o, 0, 0.01); this.vol(o, 1, fadeIn);
+    const p = o.el.play(); if (p && p.catch) p.catch(() => {});
+    this.cur = { name, slot, crossing: false };
+  }
+  private tick() {
+    const c = this.cur; if (!c) return; const el = this.els[c.slot].el;
+    if (!el.duration || isNaN(el.duration)) return;
+    if (el.currentTime > el.duration - this.fade - 0.25 && !c.crossing) {
+      c.crossing = true; const old = this.els[c.slot];
+      this.start(c.name, 1 - c.slot, this.fade);
+      this.vol(old, 0, this.fade); const e = old.el; setTimeout(() => e.pause(), this.fade * 1000 + 300);
+    }
+  }
+}
+
+// --------------------------------------------------------------------- synth music (fallback)
 export type SongName = 'title' | 'docks' | 'transit' | 'servers' | 'boss' | 'end';
 interface Song { bpm: number; root: number; prog: number[][]; bass: number[]; arp: number[]; drums: string; lead?: number[]; pad: number }
 const SONGS: Record<SongName, Song> = {
