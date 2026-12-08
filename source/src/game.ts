@@ -313,7 +313,7 @@ export class Game {
     this.fx.bolt(m.x, m.y, m.z, ex, m.y, ez); this.fx.bolt(m.x, m.y, m.z, ex, m.y, ez);
     this.fx.sparksAt(ex, 1.1, ez, 10, 0xe8f8ff, 6); this.fx.muzzle(m.x, m.y, m.z);
     this.amb2.mark(0, ex, ez, 1.2);
-    audio.play('shotBig'); audio.play('pulse', 0.5, 1.6);
+    audio.play('rail');
   }
 
   /** Buff timers, the drone, the shield bubble and echo bombs. */
@@ -359,7 +359,7 @@ export class Game {
       e.obj.scale.setScalar(1 + (0.5 - e.t) * 0.6);
       if (e.t <= 0) {
         this.scene.remove(e.obj); this.echoes.splice(i, 1);
-        this.fx.explode(e.x, e.z, 0.9); this.fx.ring(e.x, e.z, 3.2, 0xffb0e0, 0.4); audio.play('boom', 0.6, 1.3);
+        this.fx.explode(e.x, e.z, 0.9); this.fx.ring(e.x, e.z, 3.2, 0xffb0e0, 0.4); audio.play('echo'); audio.play('boom', 0.35, 1.3);
         for (const f of this.foes) if (!f.dead && f.enter <= 0 && Math.hypot(f.x - e.x, f.z - e.z) < 3 + f.r) this.damage(f, 45, 0, 0);
         this.amb2.mark(0, e.x, e.z, 2.6);
       }
@@ -421,7 +421,7 @@ export class Game {
     const p = this.p;
     if (p.inv > 0 || p.roll > 0 || p.dead) return;
     if (p.shield > 0) {
-      p.shield--; p.inv = 0.4; audio.play('clank', 0.9, 0.6); this.fx.sparksAt(p.x, 1.2, p.z, 10, 0x80c0ff, 5);
+      p.shield--; p.inv = 0.4; audio.play(p.shield <= 0 ? 'shieldBreak' : 'clank', 0.9, p.shield <= 0 ? 1 : 0.6); this.fx.sparksAt(p.x, 1.2, p.z, 10, 0x80c0ff, 5);
       if (p.shield === 0) { this.shieldBurst(); this.ev.banner('SHIELD BROKE', ''); }
       return;
     }
@@ -510,6 +510,7 @@ export class Game {
   private clearRoom(r: Room) {
     r.cleared = true; this.waveRoom = null; this.status = '';
     if (r.doorOut >= 0) { this.level.doors[r.doorOut].open = true; audio.play('door'); }
+    audio.play('clear', 0.8);
     if (r.kind === 'lift') { this.level.lift.active = true; this.ev.radio(['Deck is clear. The lift is live: step on the pad.']); }
     else if (r.kind !== 'boss') { const lines = ['Room clear. Door is open, keep climbing.', 'Clear. Next door is unlocked.', 'Quiet again. Move up.', 'That is all of them. Door open.']; this.ev.radio([lines[Math.floor(Math.random() * lines.length)]]); }
     this.score += 250;
@@ -906,6 +907,7 @@ export class Game {
           this.fx.ring(p.x, p.z, 2.2, d.col, 0.35);
         }
         audio.play('pickup');
+        if (k.kind !== 'hp') { const sfx: Partial<Record<string, string>> = { drone: 'drone', shield: 'shieldOn', slip: 'slip', overclock: 'overclock', rail: 'charge' }; const n = sfx[k.kind]; if (n) setTimeout(() => audio.play(n, 0.8), 120); }
         this.scene.remove(k.obj); this.pickups.splice(i, 1);
       } else if (k.t <= 0) { this.scene.remove(k.obj); this.pickups.splice(i, 1); }
     }
@@ -929,7 +931,7 @@ export class Game {
   }
 
   /** Arc Chain: lightning jumps from a struck foe to two more nearby. */
-  private arcFrom(src: Foe, dmg: number) {
+  private arcFrom(src: Foe, dmg: number) { audio.play('zap', 0.6);
     const near = this.foes.filter(o => !o.dead && o !== src && o.enter <= 0 && Math.hypot(o.x - src.x, o.z - src.z) < 5.5)
       .sort((a, b) => Math.hypot(a.x - src.x, a.z - src.z) - Math.hypot(b.x - src.x, b.z - src.z)).slice(0, 2);
     for (const o of near) { this.fx.bolt(src.x, 1.1, src.z, o.x, 1.1, o.z); this.damage(o, dmg, 0, 0); }
