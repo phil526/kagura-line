@@ -287,9 +287,11 @@ export class Game {
     const m = new THREE.Vector3(); this.hero.muzzle.getWorldPosition(m);
     const angs = p.power === 'spread' ? [-0.18, 0, 0.18] : [(Math.random() - 0.5) * 0.04];
     for (const a of angs) {
-      const yaw = p.shotYaw + a, s = 36;
+      const yaw = p.shotYaw + a, s = 40;
       const pw = p.power;
-      this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s, vz: Math.cos(yaw) * s, r: 0.18, dmg: pw === 'pierce' ? 14 : 10, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
+      // rounds carry the hero's own speed, so on screen (the camera rides with the hero) they run straight along the aim
+      const cvx = p.roll > 0 ? 0 : p.vx, cvz = p.roll > 0 ? 0 : p.vz;
+      this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s + cvx, vz: Math.cos(yaw) * s + cvz, r: 0.18, dmg: pw === 'pierce' ? 14 : 10, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
         col: pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xffe070, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
         bounce: pw === 'ricochet' ? 2 : 0, arc: pw === 'arc', home: pw === 'homing' });
     }

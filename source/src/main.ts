@@ -15,7 +15,7 @@ import { skinButtons } from './buttons';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -229,12 +229,11 @@ function frame(now: number) {
     if (liftT > 1.6) screen = 'play';
   }
   if (game) {
-    // camera follows with a little lead toward the aim, and shakes
+    // camera follows the hero closely and shakes. No lead toward the aim (0.3.1): swinging the camera as the aim turned
+    // slid the whole screen sideways, so a stream of shots looked bent and off the stick.
     const p = game.p;
-    const lead = 2.2;
-    const tx = p.x + Math.sin(p.aimYaw) * lead, tz = p.z + Math.cos(p.aimYaw) * lead * 0.7;
-    const target = new THREE.Vector3(tx, 0, tz);
-    camTarget.lerp(target, Math.min(1, dt * 5));
+    const target = new THREE.Vector3(p.x, 0, p.z);
+    camTarget.lerp(target, Math.min(1, dt * 12));
     if (screen === 'lift' && liftT > 1.1) camTarget.set(p.x, 0, p.z);
     const sh = game.shake * game.shake * 0.6;
     camera.position.set(camTarget.x + CAM.x + (Math.random() - 0.5) * sh, CAM.y + (camera.fov > 40 ? 6 : 0), camTarget.z + CAM.z + (camera.fov > 40 ? 3 : 0) + (Math.random() - 0.5) * sh);
