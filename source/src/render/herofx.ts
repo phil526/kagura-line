@@ -47,6 +47,7 @@ class Chain {
   set visible(v: boolean) { for (const m of this.meshes) m.visible = v; }
 }
 
+const SURGE_GHOST = new THREE.Color(0x60e0ff);
 export class HeroFx {
   scarfA: Chain; scarfB: Chain;
   ring: THREE.Mesh; arrow: THREE.Mesh;
@@ -82,6 +83,9 @@ export class HeroFx {
 
   reset() { this.hero.root.updateMatrixWorld(true); const n = this.hero.neck; if (n) { n.getWorldPosition(this.anchor); this.scarfA.reset(this.anchor); this.scarfB.reset(this.anchor); } this.history.length = 0; }
   surge() { this.surgeT = 2.6; }
+  /** 0.10.0: a short trail of afterimages (blade lunge, grapple zip). */
+  after(col: number, t = 0.35) { this.afterT = Math.max(this.afterT, t); this.afterCol.setHex(col); }
+  afterT = 0; private afterCol = new THREE.Color();
   pulse() { this.waveT = 0.45; }
 
   update(dt: number, t: number, p: { x: number; z: number; vx: number; vz: number; aimYaw: number; shotYaw?: number; moveYaw: number; roll: number; dead: number; hp: number; maxHp: number }, speed: number, laserLen: number, visible: boolean) {
@@ -114,10 +118,12 @@ export class HeroFx {
     // afterimages
     this.history.unshift({ x: p.x, z: p.z, t, speed, aim: p.aimYaw, move: p.moveYaw, roll: p.roll });
     if (this.history.length > 40) this.history.pop();
-    this.surgeT = Math.max(0, this.surgeT - dt);
+    this.surgeT = Math.max(0, this.surgeT - dt); this.afterT = Math.max(0, this.afterT - dt);
+    const aft = this.surgeT <= 0 && this.afterT > 0;
     this.ghosts.forEach((g, i) => {
-      const k = this.surgeT > 0 ? Math.min(1, this.surgeT) : 0;
-      const hh = this.history[(i + 1) * 4];
+      const k = this.surgeT > 0 ? Math.min(1, this.surgeT) : aft ? Math.min(1, this.afterT * 5) : 0;
+      const hh = this.history[(i + 1) * (aft ? 2 : 4)];
+      g.mat.color.set(aft ? this.afterCol : SURGE_GHOST);
       g.rig.root.visible = k > 0 && !!hh;
       if (!hh || k <= 0) return;
       g.mat.opacity = k * (0.32 - i * 0.06);

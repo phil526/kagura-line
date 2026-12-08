@@ -41,6 +41,8 @@ export interface Rig {
   flatShadow?: THREE.Object3D[]; reflection?: THREE.Object3D[];   // 0.5.2
   /** 0.5.2: the aim heading (world yaw) the held carbine is squared to; unset while rolling or dead */
   aim?: number;
+  /** 0.10.0: the heavy weapon models (hidden until swapped in), the carbine's own meshes, and a flip on swap */
+  heavy?: Record<string, THREE.Object3D>; carbine?: THREE.Object3D[]; gunSpin?: number;
 }
 export interface FoeRig {
   root: THREE.Group; spin?: THREE.Object3D; legs: THREE.Object3D[]; turret?: THREE.Object3D; parts: THREE.Mesh[]; muzzle: THREE.Object3D; core?: THREE.Mesh; rig?: Rig;
@@ -152,7 +154,10 @@ export function makeHero(ghost?: THREE.Material): Rig {
   add(armL, 'KLH_armL', o); add(armR, 'KLH_armR', o); add(foreL, 'KLH_foreL', o); add(foreR, 'KLH_foreR', o);
   add(legL, 'KLH_legL', o); add(legR, 'KLH_legR', o); add(shinL, 'KLH_shinL', o); add(shinR, 'KLH_shinR', o);
   add(gun, 'KLH_gun', { ink: ghost ? 0 : 0.018 });
-  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.02, 0.68); gun.add(muzzle);
+  const carbine = [...gun.children];
+  const heavy: Record<string, THREE.Object3D> = {};
+  if (!ghost) for (const id of Object.keys(HEAVY_MZ)) { const h = new THREE.Group(); h.userData.heavy = true; if (add(h, 'HVY_' + id, { ink: 0.016 })) { h.visible = false; gun.add(h); heavy[id] = h; } }
+  const muzzle = new THREE.Object3D(); muzzle.position.copy(CARBINE_MZ); gun.add(muzzle);
   const neck = new THREE.Object3D(); neck.position.set(0, 0.56, -0.1); torso.add(neck);
   const eyes: THREE.Mesh[] = [];
   const rim = new THREE.Color(0xffc48c);   // 0.8.3: a warm, thin rim (the cold cyan one washed him out)
@@ -164,7 +169,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
     if (m.userData.eye) { m.material = (m.material as THREE.Material).clone(); eyes.push(m); return; }
     m.material = rimify(m.material as THREE.MeshToonMaterial, rim, heroFx.rim);
   });
-  const rig: Rig = { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root), hair, neck, eyes };
+  const rig: Rig = { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root), hair, neck, eyes, heavy, carbine };
   // 0.5.0: the rigged 3D courier wears the stand-in's pose; the stand-in hides, all but its carbine
   const src = courierSource;
   if (src) {
@@ -180,7 +185,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
       // a worn gunmetal carbine rather than a toy one (Philip: "more realistic and authentic")
       if (!ghost) gun.traverse(q => {
         const m = q as THREE.Mesh;
-        if (!m.isMesh || m.userData.ink) return;
+        if (!m.isMesh || m.userData.ink || isHeavy(m)) return;
         const mm = (m.material as THREE.MeshToonMaterial).clone();
         const l = mm.color.r * 0.3 + mm.color.g * 0.59 + mm.color.b * 0.11;
         mm.color.lerp(new THREE.Color(l, l, l), 0.6).multiplyScalar(0.8);
@@ -195,10 +200,27 @@ export function makeHero(ghost?: THREE.Material): Rig {
 }
 /** Which way the generated model faces in its own file (turned so it faces +Z like the stand-in). */
 const COURIER_FACING = 0;
+const CARBINE_MZ = new THREE.Vector3(0, 0.02, 0.68);
+/** 0.10.0: where each heavy weapon's shots leave, in the gun's frame (tools/blender/make_models.py make_weapons). */
+export const HEAVY_MZ: Record<string, THREE.Vector3> = {
+  scatter: new THREE.Vector3(0, 0.03, 0.72), cutter: new THREE.Vector3(0, 0.02, 0.5), blade: new THREE.Vector3(0, 0, 0.6),
+  emp: new THREE.Vector3(0, 0.03, 0.49), arc: new THREE.Vector3(0, 0.03, 0.52), line: new THREE.Vector3(0, 0.02, 0.89),
+  twin: new THREE.Vector3(0, 0.02, 0.24), cable: new THREE.Vector3(0, 0.05, 0.44), grapple: new THREE.Vector3(0, 0.02, 0.5),
+  mines: new THREE.Vector3(0, 0.05, 0.32),
+};
+/** Put a heavy weapon (or '' for the carbine) in the courier's hands. */
+export function setHeavy(rig: Rig, id: string) {
+  if (!rig.heavy) return;
+  const has = !!id && !!rig.heavy[id];
+  for (const o of rig.carbine ?? []) o.visible = !has;
+  for (const [k, o] of Object.entries(rig.heavy)) o.visible = has && k === id;
+  rig.muzzle.position.copy(has ? HEAVY_MZ[id] : CARBINE_MZ);
+}
+function isHeavy(o: THREE.Object3D) { for (let x: THREE.Object3D | null = o; x; x = x.parent) if (x.userData.heavy) return true; return false; }
 function isUnder(o: THREE.Object3D, top: THREE.Object3D) { for (let x: THREE.Object3D | null = o; x; x = x.parent) if (x === top) return true; return false; }
 
 /** Pose a biped: run cycle from speed, upper body turned to the aim, both hands on the gun. */
-export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number; shot?: number; melee?: number } = {}) {
+export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number; shot?: number; melee?: number; down?: number; shrug?: number } = {}) {
   const run = Math.min(1, speed / 6);
   const ph = t * (7 + run * 5);
   const s = Math.sin(ph), c = Math.cos(ph);
@@ -209,7 +231,7 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
   // 0.5.2: the upper body turns TO the aim (the sign was flipped, so firing on the run pointed the gun away from the shots)
   const twist = angDiff(legYaw, aimYaw);
   r.torso.rotation.set(0, twist, 0);
-  r.aim = opts.roll || opts.dead || (opts.melee ?? 0) > 0 ? undefined : opts.shot !== undefined && Math.abs(angDiff(opts.shot, aimYaw)) < 0.7 ? opts.shot : aimYaw;
+  r.aim = opts.roll || opts.dead || opts.down || (opts.melee ?? 0) > 0 ? undefined : opts.shot !== undefined && Math.abs(angDiff(opts.shot, aimYaw)) < 0.7 ? opts.shot : aimYaw;
   r.legL.rotation.set(s * 0.8 * run * back, 0, 0); r.legR.rotation.set(-s * 0.8 * run * back, 0, 0);
   r.shinL.rotation.x = Math.max(0, -c) * 1.0 * run + 0.05; r.shinR.rotation.x = Math.max(0, c) * 1.0 * run + 0.05;
   // breathing when still, a lean into the run, a bob on each stride
@@ -251,6 +273,25 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
     const k = Math.min(1, opts.dead * 2);
     r.body.rotation.x = -k * 1.4; r.body.position.y = 0.92 - k * 0.7;
   }
+  // 0.10.0 (Philip picked death ideas 1 and 7): going down in stages (0 standing .. 1 lying on his side), and the
+  // same stages played back to get up on the lift pad; shrug = a roll of the shoulder once he is up
+  const dn = opts.down ?? 0;
+  if (dn > 0) {
+    const ease = (a: number, b: number) => { const x = Math.max(0, Math.min(1, (dn - a) / (b - a))); return x * x * (3 - 2 * x); };
+    const buckle = ease(0, 0.35), kneel = ease(0.3, 0.65), side = ease(0.62, 1);
+    r.torso.rotation.set(0.25 * buckle + 0.45 * kneel - 0.3 * side, twist * (1 - buckle), 0.1 * side);
+    r.body.position.y = 0.92 - 0.3 * buckle - 0.2 * kneel - 0.22 * side;
+    r.body.rotation.set(0.12 * buckle - 0.05 * kneel, 0, 1.42 * side);
+    r.legL.rotation.set(-0.7 * buckle - 0.7 * kneel + 0.6 * side, 0, 0); r.legR.rotation.set(-0.4 * buckle - 1.0 * kneel + 0.9 * side, 0, 0);
+    r.shinL.rotation.x = 1.2 * buckle + 1.0 * kneel - 0.6 * side; r.shinR.rotation.x = 0.9 * buckle + 1.4 * kneel - 0.8 * side;
+    // the arms let go of the gun and hang, then fall loose
+    const loose = Math.max(buckle, kneel);
+    r.armR.rotation.set(-1.35 + 1.2 * loose, 0, 0.05 + 0.15 * loose); r.foreR.rotation.set(-0.2 - 0.3 * loose, 0, 0);
+    r.armL.rotation.set(-1.25 + 1.1 * loose, 0, 0.72 - 0.6 * loose); r.foreL.rotation.set(-0.55 + 0.1 * loose, 0, -0.35 + 0.3 * loose);
+    r.head.rotation.set(0.05 + 0.5 * kneel - 0.2 * side, 0, 0.2 * side);
+  }
+  const sh = opts.shrug ?? 0;
+  if (sh > 0) { const k = Math.sin(sh * Math.PI); r.armR.rotation.z += 0.35 * k; r.torso.rotation.z = -0.12 * k; r.head.rotation.z = 0.15 * k; r.armR.rotation.x += 0.25 * Math.sin(sh * Math.PI * 2); }
   r.model?.sync(r);
 }
 

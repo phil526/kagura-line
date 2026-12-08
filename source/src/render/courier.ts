@@ -286,6 +286,8 @@ export class CourierModel {
         const want = r.aim - r.root.rotation.y;   // level too: the rounds fly level at muzzle height
         this.gun.quaternion.premultiply(q3.setFromUnitVectors(v4, v2.set(Math.sin(want), 0, Math.cos(want))));
       }
+      // 0.10.0: a quick flip of the weapon on a swap
+      if (r.gunSpin) this.gun.quaternion.multiply(q3.setFromAxisAngle(v2.set(1, 0, 0), r.gunSpin));
       this.pos('rHand', v3).sub(this.pos('rFore', v1)).normalize();
       this.pos('rHand', this.gun.position).addScaledVector(v3, 0.07);
       this.tC.set(0, -0.02, 0.3).applyQuaternion(this.gun.quaternion).add(this.gun.position);

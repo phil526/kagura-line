@@ -7,6 +7,8 @@ import { LevelView } from './render/level';
 import { Fx } from './render/fx';
 import { flashes } from './render/fx';
 import { fadeFx } from './render/fade';
+import { setHeavy } from './render/toon';
+import { buildPart, has } from './render/models';
 import { angDiff, heroFx, heroLight, makeBoss, makeCrawler, makeGull, makeHauler, makeHero, makePicket, makeTurret, poseBiped, toon, type FoeRig, type Rig } from './render/toon';
 import { HeroFx } from './render/herofx';
 import { Warnings, type Warn } from './render/warn';
@@ -15,6 +17,7 @@ import { blob, glow as glowTex } from './render/textures';
 import { audio } from './audio/audio';
 import { DEATH_RADIO, FLOOR_RADIO } from './story';
 import { POWERS, pickPower, type PowerKind, type WeaponPower } from './powers';
+import { mods, xpNeed, type Mods, type Progress } from './stats';
 import { Arsenal, CREDIT, WEAPONS, type Loadout, type WeaponId } from './weapons';
 /** 0.8.3 (Philip picked idea 4: a bigger, more heroic shape from above): was 1.25. */
 const HERO_SCALE = 1.5;
@@ -50,6 +53,7 @@ interface Round { x: number; z: number; vx: number; vz: number; r: number; dmg: 
 interface Pickup { x: number; z: number; kind: PowerKind | 'ammo'; t: number; obj: THREE.Object3D }
 interface Spawn { x: number; z: number; type: FoeType; t: number; champion: boolean; mini?: string }
 
+const SWAP_T = 0.3, WAKE_T = 2.9;
 const MELEE_T = 0.26, COOL_LO = 0.62, COOL_HI = 0.86;
 /** 0.6.0: the heat gauge arc (filled from the bottom, the cool-down band outlined). */
 function makeHeatArc(): THREE.Mesh {
@@ -94,10 +98,31 @@ export class Game {
   hero: Rig; heroShadow: THREE.Mesh; heroContact: THREE.Mesh;
   p = { x: 0, z: 0, vx: 0, vz: 0, hp: 100, maxHp: 100, aimYaw: 0, shotYaw: 0, moveYaw: 0, roll: 0, rollCd: 0, rx: 0, rz: 0, inv: 0, fireCd: 0, pulseCd: 0, surge: 0, dead: 0, recoil: 0, power: '' as '' | WeaponPower, powerT: 0, hurtT: 0,
     drone: 0, shield: 0, slip: 0, overclock: 0, magnet: 0, echo: 0, rail: 0, pulseMax: 7,
-    heat: 0, hot: 0, focus: 0, cooled: 0, meleeCd: 0, meleeT: 0, meleeYaw: 0, dodged: false, marked: 0, firing: false, useHeavy: false, swapHeld: false };
+    heat: 0, hot: 0, focus: 0, cooled: 0, meleeCd: 0, meleeT: 0, meleeYaw: 0, dodged: false, marked: 0, firing: false, useHeavy: false, swapHeld: false, wake: 0 };
+  /** 0.10.0: the carbine lying on the deck (dropped when he falls; picked up when he wakes) */
+  private floorGun: { o: THREE.Object3D; vx: number; vy: number; vz: number; spin: number } | null = null;
+  dyingT = 0;
   /** 0.9.0: wallet + heavy weapon (main.ts points this at the save). */
   load: Loadout = { credits: 0, owned: [], heavy: '', ammo: {} };
   arsenal: Arsenal;
+  /** 0.10.0: XP, level and stats (main.ts points this at the save) and the multipliers they give. */
+  prog: Progress = { xp: 0, level: 1, points: 0, stats: {} }; m: Mods = mods(this.prog);
+  applyStats() { this.m = mods(this.prog); const was = this.p.maxHp; this.p.maxHp = this.m.maxHp; if (this.p.maxHp > was && this.p.dead === 0) this.p.hp += this.p.maxHp - was; this.p.hp = Math.min(this.p.hp, this.p.maxHp); }
+  /** XP in; a level gives a stat point and a little health back. */
+  gainXp(n: number) {
+    const pr = this.prog; pr.xp += Math.round(n);
+    while (pr.xp >= xpNeed(pr.level)) {
+      pr.xp -= xpNeed(pr.level); pr.level++; pr.points++;
+      const p = this.p; p.hp = Math.min(p.maxHp, p.hp + 25);
+      this.ev.banner(`LEVEL ${pr.level}`, `+1 STAT POINT · ${pr.points} TO SPEND (PAUSE MENU)`);
+      this.fx.ring(p.x, p.z, 2.6, 0xffd060, 0.5); this.fx.ring(p.x, p.z, 1.6, 0xffffff, 0.3); this.fx.suck(p.x, 1.2, p.z, 2.2, 0xffd060, 14);
+      this.say('LEVEL UP', '#ffd060', p.x, p.z, 0.2); audio.play('clear', 0.9, 1.25); audio.play('chime', 0.8);
+      this.levelT = 1.2;
+    }
+  }
+  levelT = 0;
+  heldShown = ''; private swapT = 0; private swapTo = '';
+  flickerT = 0; flickX = 0; flickZ = 0;
   private droneObj: THREE.Group | null = null; private droneCd = 0; private shieldObj: THREE.Mesh | null = null;
   private echoes: { x: number; z: number; t: number; obj: THREE.Object3D }[] = [];
   foes: Foe[] = [];
@@ -204,11 +229,15 @@ export class Game {
       this.fx.wetAt = (x, zz) => Math.max(zk === 'docks' ? 0.8 : zk === 'transit' ? 0.3 : 0, pud.some(q => Math.hypot(q.x - x, q.z - zz) < q.r + 0.5) ? 1 : 0); }
     this.lampK = 1.15 - climb * 0.3;
     Object.assign(this.p, { x: this.level.start.x, z: this.level.start.z, vx: 0, vz: 0, roll: 0, rollCd: 0, inv: 1.5, dead: 0, aimYaw: Math.PI, moveYaw: Math.PI });
+    this.m = mods(this.prog); this.p.maxHp = this.m.maxHp;
     if (!keepHp) this.p.hp = this.p.maxHp; else this.p.hp = Math.min(this.p.maxHp, this.p.hp + 40);
     this.leaving = false; this.liftT = 0;
     this.flowField = null;
     this.placeHero(); this.hfx.reset();
     heroLight.dissolve.value = 0; if (this.hero.model?.gun) this.hero.model.gun.visible = true;
+    this.hero.gun.visible = true; if (this.floorGun) { this.scene.remove(this.floorGun.o); this.floorGun = null; } this.p.wake = 0;
+    // 0.10.0: the lift pad he arrives on (and wakes up on after a fall)
+    if (has('KLX_liftPad')) { const pad = buildPart('KLX_liftPad', { ink: 0.03 }); if (pad) { pad.position.set(this.level.start.x, 0, this.level.start.z); this.view.group.add(pad); } }
     for (const o of this.hiddenInk) o.visible = true; this.hiddenInk = [];
     this.layCables();
     // turrets placed in the bigger fight rooms (later floors)
@@ -297,16 +326,17 @@ export class Game {
   private updatePlayer(dt: number, inp: PlayerInput) {
     const p = this.p;
     if (p.dead > 0) {
-      p.dead += dt; poseBiped(this.hero, this.time, 0, p.aimYaw, p.moveYaw, { dead: p.dead }); this.placeHero();
-      // 0.7.0 (idea 10): he comes apart into glowing fragments that drift up
-      const k = Math.min(1, Math.max(0, (p.dead - 0.5) / 1.1)); heroLight.dissolve.value = k;
-      if (k > 0 && k < 1) this.fx.dissolveBits(p.x, p.z, Math.ceil(dt * 90));
-      if (this.hero.model?.gun) this.hero.model.gun.visible = k < 0.6;
-      if (k > 0.15 && !this.hiddenInk.length) this.hero.root.traverse(o => { if (o.userData.ink && !o.userData.flat && (o as THREE.Mesh).isMesh && o.visible) { o.visible = false; this.hiddenInk.push(o); } });
-      if (p.dead > 2) { this.ev.dead(); p.dead = -1; }
+      const was = p.dead; p.dead += dt; this.dyingT += dt;
+      const fall = Math.min(1, p.dead / 1.15);
+      poseBiped(this.hero, this.time, 0, p.aimYaw, p.moveYaw, { down: fall }); this.placeHero();
+      this.updateFloorGun(dt);
+      // knees, then shoulder on the deck
+      for (const [at, v] of [[0.45, 0.6], [1.0, 1]] as const) if (was < at && p.dead >= at) { audio.play('thud', v, 0.8); this.fx.puff(p.x, 0.2, p.z, 0.6 * v); this.shake = Math.max(this.shake, 0.2 * v); }
+      if (p.dead > 2.6) { this.ev.dead(); p.dead = -1; }
       return;
     }
     if (p.dead < 0) return;
+    if (p.wake > 0) { this.updateWake(dt); return; }
     p.inv = Math.max(0, p.inv - dt); p.rollCd = Math.max(0, p.rollCd - dt); p.fireCd -= dt; p.pulseCd = Math.max(0, p.pulseCd - dt); p.recoil = Math.max(0, p.recoil - dt * 8); p.hurtT = Math.max(0, p.hurtT - dt);
     if (p.powerT > 0) { p.powerT -= dt; if (p.powerT <= 0) { p.power = ''; p.rail = 0; } }
     p.meleeCd = Math.max(0, p.meleeCd - dt); p.meleeT = Math.max(0, p.meleeT - dt); p.focus = Math.max(0, p.focus - dt); p.cooled = Math.max(0, p.cooled - dt); p.marked = Math.max(0, p.marked - dt);
@@ -318,7 +348,7 @@ export class Game {
     // roll
     if (inp.roll && p.roll <= 0 && p.rollCd <= 0) {
       const dx = ml > 0.15 ? inp.mx / ml : Math.sin(p.aimYaw), dz = ml > 0.15 ? inp.mz / ml : Math.cos(p.aimYaw);
-      p.roll = 0.36; p.rx = dx; p.rz = dz; p.rollCd = 0.62; p.moveYaw = Math.atan2(dx, dz); p.dodged = false;
+      p.roll = 0.36; p.rx = dx; p.rz = dz; p.rollCd = 0.62 * this.m.roll; p.moveYaw = Math.atan2(dx, dz); p.dodged = false;
       if (this.zone.key === 'docks') this.fx.spray(p.x, p.z, 10, 0.9);
       audio.play('roll');
       if (p.echo > 0) this.dropEcho(p.x, p.z);
@@ -331,13 +361,27 @@ export class Game {
       else { p.useHeavy = !p.useHeavy; this.say(p.useHeavy ? WEAPONS[ar.id].name : 'CARBINE', p.useHeavy ? '#bff4ff' : '#ffd060', p.x, p.z, 0.4); audio.play('clack', 1, 0.7); audio.play('servo', 0.3, 1.4); }
     }
     p.swapHeld = inp.swap;
+    // 0.10.0 (VFX idea 1): the weapon in his hands follows the slot, with a quick flip and a flash on the change
+    { const want = this.arsenal.active ? this.arsenal.id : '';
+      if (want !== this.heldShown && this.swapT <= 0) { this.swapT = SWAP_T; this.swapTo = want; }
+      if (this.swapT > 0) {
+        this.swapT = Math.max(0, this.swapT - dt); const k = 1 - this.swapT / SWAP_T;
+        this.hero.gunSpin = -(1 - (1 - k) * (1 - k)) * Math.PI * 2;
+        if (k >= 0.5 && this.heldShown !== this.swapTo) {
+          this.heldShown = this.swapTo; setHeavy(this.hero, this.swapTo);
+          const m = this.hero.muzzle.getWorldPosition(_m), col = this.swapTo ? WEAPONS[this.swapTo as WeaponId].col : 0xffd060;
+          this.fx.sparksAt(m.x, m.y, m.z, 8, col, 4); this.fx.ring(p.x, p.z, 1.1, col, 0.22); this.flashAt(p.x, p.z, col, 6);
+          audio.play('clack', 0.8, 1.2); audio.play('tick', 0.6, 1.6);
+        }
+        if (this.swapT <= 0) this.hero.gunSpin = 0;
+      } }
     let vx: number, vz: number;
     if (p.roll > 0) { p.roll -= dt; vx = p.rx * 13; vz = p.rz * 13; }
     else if (this.arsenal.dash > 0) { vx = this.arsenal.dashX * 16; vz = this.arsenal.dashZ * 16; }
-    else { const sp = 6.4; p.vx += (inp.mx * sp - p.vx) * Math.min(1, dt * 14); p.vz += (inp.mz * sp - p.vz) * Math.min(1, dt * 14); vx = p.vx; vz = p.vz; }
+    else { const sp = 6.4 * this.m.speed; p.vx += (inp.mx * sp - p.vx) * Math.min(1, dt * 14); p.vz += (inp.mz * sp - p.vz) * Math.min(1, dt * 14); vx = p.vx; vz = p.vz; }
     [p.x, p.z] = this.moveCircle(p.x, p.z, vx * dt, vz * dt, 0.42);
     if (inp.pulse && p.pulseCd <= 0) this.pulse();
-    p.pulseMax = p.overclock > 0 ? 7 / 3 : 7; if (p.pulseCd > p.pulseMax) p.pulseCd = p.pulseMax;
+    p.pulseMax = (p.overclock > 0 ? 7 / 3 : 7) * this.m.pulse; if (p.pulseCd > p.pulseMax) p.pulseCd = p.pulseMax;
     if (inp.surge && p.surge >= 100) this.surge();
     const speed = p.roll > 0 ? 0 : Math.hypot(vx, vz);
     const swing = p.meleeT > 0 ? 1 - p.meleeT / MELEE_T : 0;
@@ -347,13 +391,13 @@ export class Game {
     { const m = this.hero.muzzle.getWorldPosition(_m); this.gunY = m.y; p.shotYaw = this.shotYaw(m); }
     // 0.6.0 (idea 7): firing with a machine right on top of him swings the carbine's stock instead
     const heavy = this.arsenal.active;
-    if (heavy) this.arsenal.fire(dt, inp.fire, this.aimDist(inp));
+    if (heavy) this.arsenal.fire(dt, inp.fire && this.swapT <= 0, this.aimDist(inp));
     else if (inp.fire && p.roll <= 0 && p.meleeCd <= 0 && p.meleeT <= 0) { const t = this.meleeTarget(); if (t) this.melee(t); }
     if (heavy) { /* the heavy weapon fired above */ }
     else if (p.power === 'rail') {
       if (inp.fire && p.roll <= 0) { p.rail += dt; if (p.rail >= 0.7) this.fireRail(); }
       else p.rail = Math.max(0, p.rail - dt * 2);
-    } else if (inp.fire && p.roll <= 0 && p.fireCd <= 0 && p.hot <= 0 && p.meleeT <= 0) this.fire();
+    } else if (inp.fire && p.roll <= 0 && p.fireCd <= 0 && p.hot <= 0 && p.meleeT <= 0 && this.swapT <= 0) this.fire();
     // 0.6.0 (idea 4): the carbine heats as it fires; let go in the marked band for an instant cool-down
     const firing = inp.fire && p.roll <= 0 && p.power !== 'rail' && !heavy;
     if (p.hot > 0) {
@@ -387,6 +431,42 @@ export class Game {
     }
     // blink while invulnerable after a hit
     this.hero.root.visible = !(p.hurtT > 0 && Math.floor(this.time * 20) % 2 === 0);
+  }
+  /** The carbine falls out of his hands and clatters on the deck. */
+  private dropGun(dx: number, dz: number) {
+    const g = this.hero.gun; g.updateMatrixWorld(true);
+    const o = g.clone(true); g.matrixWorld.decompose(o.position, o.quaternion, o.scale);
+    o.traverse(c => { if (!c.visible) c.visible = false; }); this.scene.add(o); g.visible = false;
+    this.floorGun = { o, vx: dx * 1.6 + (Math.random() - 0.5), vy: 2.2, vz: dz * 1.6 + (Math.random() - 0.5), spin: 7 };
+  }
+  private updateFloorGun(dt: number) {
+    const f = this.floorGun; if (!f || f.vy === 0 && f.spin === 0) return;
+    f.vy -= 14 * dt; f.o.position.x += f.vx * dt; f.o.position.z += f.vz * dt; f.o.position.y += f.vy * dt; f.o.rotateX(f.spin * dt);
+    if (f.o.position.y < 0.1) {
+      f.o.position.y = 0.1;
+      if (Math.abs(f.vy) > 1.5) { f.vy = -f.vy * 0.3; f.vx *= 0.5; f.vz *= 0.5; f.spin *= 0.4; audio.play('clank', 0.7, 1.3); }
+      else { f.vy = 0; f.spin = 0; f.vx = f.vz = 0; const yaw = Math.atan2(f.o.getWorldDirection(_v).x, _v.z); f.o.rotation.set(0, yaw, Math.PI / 2); }
+    }
+  }
+  /** 0.10.0 (death idea 7): he comes round on the lift pad: lying on his side, sits up, picks up the carbine, rolls his shoulder. */
+  startWake() {
+    const p = this.p; p.wake = WAKE_T; p.inv = WAKE_T + 1;
+    this.hero.gun.visible = false;
+    const o = this.hero.gun.clone(true); this.scene.add(o);
+    o.position.set(p.x + Math.cos(p.aimYaw) * 0.8, 0.1, p.z - Math.sin(p.aimYaw) * 0.8); o.rotation.set(0, p.aimYaw + 0.4, Math.PI / 2);
+    this.floorGun = { o, vx: 0, vy: 0, vz: 0, spin: 0 };
+    this.fx.ring(p.x, p.z, 1.6, 0x60f0e0, 0.6); this.flashAt(p.x, p.z, 0x60f0e0, 10); audio.play('reprint', 0.8);
+  }
+  private updateWake(dt: number) {
+    const p = this.p; p.wake = Math.max(0, p.wake - dt);
+    const t = WAKE_T - p.wake;   // 0 .. WAKE_T
+    // eyes open (0-0.5 lying still), sit up and kneel (to 1.7), grab the gun (1.3), stand, shoulder roll (2.2-2.9)
+    const down = t < 0.5 ? 1 : Math.max(0, 1 - (t - 0.5) / 1.4);
+    if (t > 1.3 && this.floorGun) { this.scene.remove(this.floorGun.o); this.floorGun = null; this.hero.gun.visible = true; audio.play('clack', 0.9, 0.9); }
+    poseBiped(this.hero, this.time, 0, p.aimYaw, p.moveYaw, { down, shrug: t > 2.2 ? Math.min(1, (t - 2.2) / 0.7) : 0 });
+    this.placeHero();
+    if (Math.random() < dt * 8 && t < 1.2) this.fx.suck(p.x, 0.4, p.z, 1.4, 0x60f0e0, 2);
+    if (p.wake <= 0) { this.say('BACK ON THE LINE', '#7fffd0', p.x, p.z, 0.2); }
   }
   private placeHero() { this.hero.root.position.set(this.p.x, 0, this.p.z); this.heroShadow.position.set(this.p.x, 0.04, this.p.z); this.heroContact.position.set(this.p.x, 0.045, this.p.z); this.heroContact.visible = this.heroShadow.visible && this.p.roll <= 0; }
 
@@ -615,14 +695,22 @@ export class Game {
       if (p.shield === 0) { this.shieldBurst(); this.ev.banner('SHIELD BROKE', ''); }
       return;
     }
-    p.hp -= dmg; p.inv = 0.7; p.hurtT = 0.7;
+    dmg *= this.m.def; p.hp -= dmg; p.inv = 0.7; p.hurtT = 0.7;
     const d = Math.hypot(p.x - fromX, p.z - fromZ) || 1;
     [p.x, p.z] = this.moveCircle(p.x, p.z, ((p.x - fromX) / d) * 0.6, ((p.z - fromZ) / d) * 0.6, 0.42);
     this.shake = Math.max(this.shake, 0.5);
     audio.play('hurt');
     this.fx.sparksAt(p.x, 1.2, p.z, 8, 0xff4040, 5);
     this.onHurt?.(dmg); this.split = Math.max(this.split, 1);
-    if (p.hp <= 0) { p.hp = 0; p.dead = 0.001; audio.play('boom'); this.fx.explode(p.x, p.z, 0.6); this.ev.radio(DEATH_RADIO); }
+    if (p.hp <= 0) {
+      // 0.10.0 (Philip: "I don't want the hero to explode"; picked 1, 4 and 7): time drops to a crawl, the gun slips
+      // out of his hands and he goes down; the radio panics and the signal is lost
+      p.hp = 0; p.dead = 0.001; this.dyingT = 0; this.slow = 2.4; this.hitstop = 0.14; this.zoomK = 1; this.split = 1.2;
+      audio.play('hurt', 1, 0.7); audio.play('boom', 0.35, 0.6); audio.mood(1, 1);
+      this.fx.sparksAt(p.x, 1.4, p.z, 14, 0xff8040, 5);
+      this.dropGun(Math.sin(p.aimYaw), Math.cos(p.aimYaw));
+      this.ev.radio(DEATH_RADIO);
+    }
   }
   onHurt?: (d: number) => void;
 
@@ -720,6 +808,7 @@ export class Game {
     else if (r.kind !== 'boss') { const lines = ['Room clear. Door is open, keep climbing.', 'Clear. Next door is unlocked.', 'Quiet again. Move up.', 'That is all of them. Door open.']; this.ev.radio([lines[Math.floor(Math.random() * lines.length)]]); }
     this.score += 250;
     this.arsenal.spill(this.p.x, this.p.z + 1.5, r.kind === 'lift' ? 35 : 10);
+    this.gainXp(r.kind === 'lift' ? 60 : 20);
   }
 
   private updateSpawns(dt: number) {
@@ -1132,6 +1221,7 @@ export class Game {
 
   damage(f: Foe, dmg: number, kx: number, kz: number) {
     if (f.dead || f.enter > 0) return;
+    dmg *= this.m.atk;
     if (f.type === 'boss' && f.open < 0.5) { dmg *= 0.25; if (Math.random() < 0.3) audio.play('clank', 0.4, 0.7); }
     // 0.6.0 (ideas 2 and 10): a glowing core on the back of loaders and androids takes double; a champion android's
     // shield stops most of what hits it from the front
@@ -1153,7 +1243,7 @@ export class Game {
     if (f.hp <= 0) this.kill(f);
   }
 
-  private plateOff(f: Foe, kx: number, kz: number) {
+  plateOff(f: Foe, kx: number, kz: number) {
     const parts = f.rig.parts.filter(m => !m.userData.ink);
     for (let i = 0; i < 2; i++) { const part = parts[Math.floor(Math.random() * parts.length)]; if (part) this.fx.chunk(f.x - kx * f.r * 0.5, 1.1 + Math.random() * 0.8, f.z - kz * f.r * 0.5, (part.userData.base ?? part.material) as THREE.Material, f.type === 'hauler' ? 0.32 : 0.2); }
     this.fx.sparksAt(f.x, 1.3, f.z, 8, 0xffc060, 6); audio.play('clank', 0.7, 0.75);
@@ -1171,10 +1261,12 @@ export class Game {
     }
     const d = DEFS[f.type];
     // 0.9.0: machines spill credits for the Armoury (champions x3, deck foremen +40)
-    this.arsenal.spill(f.x, f.z, (CREDIT[f.type] ?? 2) * (f.champion ? 3 : 1) + (f.mini ? 40 : 0));
+    this.arsenal.spill(f.x, f.z, Math.round(((CREDIT[f.type] ?? 2) * (f.champion ? 3 : 1) + (f.mini ? 40 : 0)) * this.m.luck));
     this.chain++; this.chainT = 3;
     this.score += d.score * (f.champion ? 3 : 1) * Math.min(10, this.chain);
-    this.p.surge = Math.min(100, this.p.surge + d.surge * (1 + this.chain * 0.1) * (f.champion ? 2 : 1));
+    this.p.surge = Math.min(100, this.p.surge + d.surge * (1 + this.chain * 0.1) * (f.champion ? 2 : 1) * this.m.surge);
+    // 0.10.0: XP for every machine (a tenth of its score; champions x3, foremen +60)
+    this.gainXp((d.score / 10) * (f.champion ? 3 : 1) + (f.mini ? 60 : 0));
     const big = f.type === 'hauler' || f.type === 'boss' || f.champion;
     audio.at(big ? 'boom' : 'pop', f.x, f.z);
     this.shake = Math.max(this.shake, big ? 0.8 : 0.25);
@@ -1182,7 +1274,7 @@ export class Game {
     // haulers go up and take their neighbours with them
     if (f.type === 'hauler') this.blast(f.x, f.z, 3.5, 60, f);
     // drops
-    const roll = Math.random();
+    const roll = Math.random() / this.m.luck;
     const ar = this.arsenal, low = !!ar.id && ar.ammo < WEAPONS[ar.id as WeaponId].max * 0.6;
     if (ar.id && (f.champion || f.mini || (low && Math.random() < 0.07))) this.drop(f.x + 0.8, f.z + 0.5, 'ammo');
     if (f.champion || (f.type === 'hauler' && roll < 0.5)) this.drop(f.x, f.z, pickPower());
@@ -1595,7 +1687,10 @@ export class Game {
     lamps.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
     // sputtering lamps (the shafts and pools follow the same value)
     const t = this.time;
+    // 0.10.0 (VFX 8): an EMP blast makes every lamp near it stutter for a moment
+    if (this.flickerT > 0) this.flickerT -= 1 / 60;
     for (const lamp of lamps) {
+      if (this.flickerT > 0 && Math.hypot(lamp.x - this.flickX, lamp.z - this.flickZ) < 14) { lamp.f = Math.random() < 0.45 ? 0.08 : Math.random() < 0.5 ? 0.5 : 1.25; continue; }
       if (!lamp.flicker) { lamp.f = 1; continue; }
       const n = Math.sin(t * 23 * lamp.flicker) + Math.sin(t * 7.3 + lamp.flicker * 9);
       lamp.f = n > 1.2 ? 0.15 : n < -1.6 ? 0.4 : 1;

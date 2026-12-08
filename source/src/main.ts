@@ -15,21 +15,23 @@ import { audio, type SongName } from './audio/audio';
 import { ARCADE, XBOX, claimController, goToArcade } from './platform';
 import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
+import { STATS, STAT_IDS, STAT_MAX, stat, xpNeed, type Progress, type StatId } from './stats';
 import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
 // ------------------------------------------------------------------ settings and save
-interface Save extends Loadout { best: number; reached: number; dpad: boolean; quality: 'high' | 'low'; sfx: number; mus: number; bestFloor: number; seenIntro: boolean }
+interface Save extends Loadout, Progress { best: number; reached: number; dpad: boolean; quality: 'high' | 'low'; sfx: number; mus: number; bestFloor: number; seenIntro: boolean }
 const SAVE_KEY = 'kaguraline.v1';
-const save: Save = { best: 0, reached: 0, dpad: false, quality: XBOX ? 'low' : 'high', sfx: 8, mus: 6, bestFloor: 0, seenIntro: false, credits: 0, owned: [], heavy: '', ammo: {} };
+const save: Save = { best: 0, reached: 0, dpad: false, quality: XBOX ? 'low' : 'high', sfx: 8, mus: 6, bestFloor: 0, seenIntro: false, credits: 0, owned: [], heavy: '', ammo: {}, xp: 0, level: 1, points: 0, stats: {} };
 try { Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch { /* fresh */ }
 if (qs.has('low')) save.quality = 'low';
 // 0.9.0 test flags: ?credits=N, ?heavy=<weapon> (owned, equipped, full)
 if (qs.has('credits')) save.credits = Number(qs.get('credits')) || 0;
+if (qs.has('points')) save.points = Number(qs.get('points')) || 0;
 { const h = qs.get('heavy') as WeaponId | null; if (h && WEAPONS[h]) { if (!save.owned.includes(h)) save.owned.push(h); save.heavy = h; save.ammo[h] = WEAPONS[h].max; } }
 const store = () => { if (qs.has('nosave')) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ } };
 
@@ -80,7 +82,7 @@ function newGame() {
   if (game) { game.fx.clear(); }
   game = new Game(events, save.quality);
   game.cam = camera;
-  game.load = save;
+  game.load = save; game.prog = save;
   game.onHurt = () => { post.hurt = 1; input.rumble(0.8, 0.5, 180); };
   input.screenToGround = (x, y) => {
     const v = new THREE.Vector3((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1, 0.5).unproject(camera);
@@ -98,10 +100,12 @@ function music(name: SongName | null) {
 }
 function zoneSong(): SongName { const z = zoneOf(game.floor); return z.boss ? 'boss' : z.zone.key; }
 
-function startRun(floor: number) {
+function startRun(floor: number, wake = false) {
   audio.unlock();
   newGame();
   game.startFloor(floor);
+  if (wake) game.startWake();
+  document.body.classList.remove('signal');
   post.grade(game.zone.grade.lift, game.zone.grade.gain, game.zone.grade.sat);
   menu.hide(); $('title').classList.remove('on'); title.hide(); hud.show(true);
   document.body.classList.add('playing');
@@ -162,13 +166,14 @@ function showHelp() {
     ? 'LEFT THUMB moves · RIGHT THUMB aims and fires<br>ROLL dodges through rounds · PULSE stuns and wipes rounds near you<br>SURGE (when full) wipes every round and chains lightning · SWAP takes out your heavy weapon'
     : pad ? 'LEFT STICK moves · RIGHT STICK aims and fires (or RT)<br>A / LT roll · LB / X pulse · RB / B surge · Y swap to your heavy weapon · START pause'
       : 'WASD moves · MOUSE aims · CLICK fires (or arrow keys aim + fire)<br>SPACE / SHIFT roll · Q / RIGHT CLICK pulse · E surge · R / TAB swap to your heavy weapon · ESC pause';
-  menu.show('HOW TO PLAY', `${lines}<br><br>Each room locks when you walk in. Clear it and the next door opens.<br>The last room on each floor holds the lift. Climb to the top of the tether.<br>Machines drop gold credits. Spend them in the ARMOURY (title menu and between floors) on heavy weapons.`, [{ label: 'BACK', act: showTitle }], 'title help');
+  menu.show('HOW TO PLAY', `${lines}<br><br>Each room locks when you walk in. Clear it and the next door opens.<br>The last room on each floor holds the lift. Climb to the top of the tether.<br>Machines drop gold credits. Spend them in the ARMOURY (title menu and between floors) on heavy weapons.<br>They also give XP: each level gives a stat point to spend in STATS (pause menu or the Armoury).`, [{ label: 'BACK', act: showTitle }], 'title help');
 }
 function pause() {
   if (screen !== 'play') return;
   screen = 'pause'; audio.duck(true); store();
   const items: MenuItem[] = [
     { label: 'RESUME', act: resume },
+    { label: save.points ? `STATS · ${save.points} POINT${save.points > 1 ? 'S' : ''} TO SPEND` : 'STATS', act: () => { screen = 'shop'; showStats(() => { screen = 'play'; menu.hide(); pause(); }); } },
     { label: 'OPTIONS', act: () => menu.show('OPTIONS', '', options(pauseMenu)) },
     { label: 'RESTART FLOOR', act: () => { const f = game.floor; startRun(f); } },
     { label: 'QUIT TO TITLE', act: showTitle },
@@ -183,7 +188,7 @@ function showDead() {
   save.best = Math.max(save.best, game.score); save.bestFloor = Math.max(save.bestFloor, game.floor + 1); store();
   music(null);
   menu.show(DEATH_TITLE, `${DEATH_SUB}<br>FLOOR ${game.floor + 1} · SCORE ${game.score}`, [
-    { label: 'RETRY FLOOR', act: () => { startRun(game.floor); audio.play('reprint'); } },
+    { label: 'RETRY FLOOR', act: () => startRun(game.floor, true) },
     { label: 'ARMOURY', act: () => { screen = 'shop'; showShop(() => { screen = 'dead'; showDead(); }, 'dead'); } },
     { label: 'QUIT TO TITLE', act: showTitle },
   ]);
@@ -209,6 +214,7 @@ function showShop(done: () => void, from: 'title' | 'lift' | 'dead', sel = 0, no
   };
   const again = (i: number, n = '') => showShop(done, from, i, n);
   const items: MenuItem[] = [{ label: from === 'lift' ? 'TAKE THE LIFT' : 'BACK', act: () => { store(); done(); }, desc: from === 'lift' ? 'On to the next floor.' : '' }];
+  items.push({ label: save.points ? `STATS · ${save.points} TO SPEND` : 'STATS', desc: `LEVEL <b>${save.level}</b> · spend stat points on attack, health and more.`, act: () => showStats(() => showShop(done, from, 1)) });
   const sorted = [...WEAPON_IDS].sort((a, b) => WEAPONS[a].price - WEAPONS[b].price);
   for (const id of sorted) {
     const d = WEAPONS[id];
@@ -237,6 +243,31 @@ function showShop(done: () => void, from: 'title' | 'lift' | 'dead', sel = 0, no
   }
   if (L.heavy) items.push({ label: 'UNEQUIP (CARBINE ONLY)', act: () => { L.heavy = ''; if (game) game.p.useHeavy = false; store(); again(items.length - 1, 'CARBINE ONLY'); }, desc: 'Carry only the carbine. Your weapons stay in the Armoury.' });
   menu.show('ARMOURY', `${cr()}${note ? ` · <b>${note}</b>` : ''}`, items, 'shop', sel);
+}
+
+// ------------------------------------------------------------------ 0.10.0 STATS (level-up points)
+function showStats(done: () => void, sel = 0, note = '') {
+  shopBack = done;
+  const P: Progress = save, again = (i: number, n = '') => showStats(done, i, n);
+  const pips = (v: number) => '■'.repeat(v) + '□'.repeat(STAT_MAX - v);
+  const items: MenuItem[] = [{ label: 'BACK', act: () => { store(); done(); } }];
+  for (const id of STAT_IDS) {
+    const d = STATS[id], i = items.length;
+    items.push({
+      label: d.name, value: () => pips(stat(P, id)), dim: !P.points && stat(P, id) < STAT_MAX,
+      desc: `${d.desc}<br>EACH POINT <b>${d.per}</b> · NOW <b>${stat(P, id)}/${STAT_MAX}</b>`,
+      act: () => {
+        if (stat(P, id) >= STAT_MAX) { again(i, `${d.name} IS MAXED`); return; }
+        if (P.points <= 0) { audio.play('clank', 0.6, 0.6); again(i, 'NO POINTS · LEVEL UP BY DESTROYING MACHINES'); return; }
+        P.points--; P.stats[id as StatId] = stat(P, id) + 1; audio.play('pickup'); audio.play('chime', 0.6);
+        if (game) game.applyStats();
+        store(); again(i, `${d.name} UP`);
+      },
+    });
+  }
+  const spent = STAT_IDS.reduce((a, k) => a + stat(P, k), 0);
+  if (spent) items.push({ label: 'RESET POINTS (FREE)', desc: 'Take every point back to spend again.', act: () => { P.points += spent; P.stats = {}; if (game) game.applyStats(); store(); again(items.length - 1, 'POINTS RETURNED'); } });
+  menu.show('STATS', `LEVEL <b>${P.level}</b> · XP <b>${P.xp}/${xpNeed(P.level)}</b> · <b>${P.points}</b> POINT${P.points === 1 ? '' : 'S'} TO SPEND${note ? ` · <b>${note}</b>` : ''}`, items, 'shop stats', sel);
 }
 
 // ------------------------------------------------------------------ Xbox help
@@ -298,8 +329,14 @@ function frame(now: number) {
     camTarget.lerp(target, Math.min(1, dt * 12));
     if (screen === 'lift' && liftT > 1.1) camTarget.set(p.x, 0, p.z);
     const sh = game.shake * game.shake * 0.6;
-    camera.position.set(camTarget.x + CAM.x + (Math.random() - 0.5) * sh, CAM.y + (camera.fov > 40 ? 6 : 0), camTarget.z + CAM.z + (camera.fov > 40 ? 3 : 0) + (Math.random() - 0.5) * sh);
-    camera.lookAt(camTarget.x, 0, camTarget.z - 0.5);
+    // 0.10.0 (death idea 4): when he falls the camera drifts up and away and the feed breaks into static;
+    // (idea 7) when he wakes on the lift pad it starts in close and pulls back out
+    const dk = p.dead !== 0 ? Math.min(1, game.dyingT / 2.6) : 0, de = dk * dk * (3 - 2 * dk);
+    const wk = p.wake > 0 ? Math.min(1, p.wake / 2.9) : 0, we = wk * wk;
+    camera.position.set(camTarget.x + CAM.x + (Math.random() - 0.5) * sh, CAM.y + (camera.fov > 40 ? 6 : 0) + de * 9 - we * 9, camTarget.z + CAM.z + (camera.fov > 40 ? 3 : 0) + de * 4 - we * 5.5 + (Math.random() - 0.5) * sh);
+    document.body.classList.toggle('signal', p.dead !== 0 && game.dyingT > 0.9);
+    if (p.dead !== 0 && game.dyingT > 0.9) { staticT -= dt; if (staticT <= 0) { staticT = 0.5 + Math.random() * 0.6; audio.play('static', 0.5, 0.6 + Math.random() * 0.3); } }
+    camera.lookAt(camTarget.x, we * 0.6, camTarget.z - 0.5);
     const co = (window as any).__camOverride; if (co) { camera.position.set(co[0], co[1], co[2]); camera.lookAt(co[3], co[4], co[5]); }
     post.hurt = Math.max(0, post.hurt - dt * 2.5);
     // 0.5.1: the follow spotlight and the courier's own key light from it (above him, a little to the front and left)
@@ -348,6 +385,7 @@ function frame(now: number) {
   if (fpsAvg < 40 && pixelScale > 0.6) { lowFor += dt; if (lowFor > 3) { pixelScale -= 0.15; lowFor = 0; needResize = true; } } else lowFor = 0;
 }
 const camTarget = new THREE.Vector3();
+let staticT = 0;
 let needResize = false;
 
 
