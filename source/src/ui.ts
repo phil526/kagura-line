@@ -21,6 +21,21 @@ export class Hud {
   private miniG = this.mini.getContext('2d')!;
   private radioQ: string[] = []; private radioT = 0; private radioText = ''; private radioShown = 0;
   private bannerT = 0;
+  private bossName = '';
+  private calls: HTMLElement[] = [];
+  /** 0.6.0: the short words that float up off the fight (PERFECT DODGE, WEAK POINT, FINISHER...). */
+  private drawCallouts(g: Game) {
+    while (this.calls.length < 5) { const d = document.createElement('div'); d.className = 'callout'; this.root.appendChild(d); this.calls.push(d); }
+    for (let i = 0; i < this.calls.length; i++) {
+      const c = g.callouts[i], el = this.calls[i];
+      if (!c) { el.style.opacity = '0'; continue; }
+      const [x, y] = g.screenOf(c.x, 2.6, c.z), k = 1 - c.t / 0.9;
+      if (el.textContent !== c.text) el.textContent = c.text;
+      el.style.color = c.col;
+      el.style.transform = `translate(${x.toFixed(0)}px, ${(y - 18 - k * 34 - i * 4).toFixed(0)}px) translate(-50%, -50%) scale(${(1.15 - Math.min(1, k * 4) * 0.15).toFixed(3)})`;
+      el.style.opacity = String(Math.min(1, c.t * 3).toFixed(2));
+    }
+  }
   private lastHp = -1; private hitT = 0; private glitchT = 4; private lastChain = 0; private lastPulseCd = 0; private lastSurge = 0; private lastRollCd = 0;
   private arrows: HTMLElement[] = [];
   private tiles = { pulse: $('t-pulse'), surge: $('t-surge'), roll: $('t-roll') };
@@ -120,9 +135,10 @@ export class Hud {
       $('slots').innerHTML = buffs.map(k => `<em><img src="${icon(k)}" alt=""><i>${Math.ceil(p[k])}</i></em>`).join('') + (p.shield > 0 ? `<em><img src="${icon('shield')}" alt=""><i>${'◆'.repeat(p.shield)}</i></em>` : '');
     }
     document.body.classList.toggle('slip', p.slip > 0);
-    const b = g.boss;
+    const b = g.boss ?? g.mini;
     $('bossbar').style.opacity = b && !b.dead ? '1' : '0'; this.root.classList.toggle('boss', !!b && !b.dead);
-    if (b) ($('bossfill') as HTMLElement).style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`;
+    if (b) { ($('bossfill') as HTMLElement).style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`; const nm = b.mini ?? 'WARDEN CORE'; if (this.bossName !== nm) { this.bossName = nm; $('bossbar').firstElementChild!.textContent = nm; } }
+    this.drawCallouts(g);
     // radio typing
     if (this.radioText) {
       this.radioShown = Math.min(this.radioText.length, this.radioShown + dt * 55);

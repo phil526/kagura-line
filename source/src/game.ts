@@ -9,8 +9,9 @@ import { flashes } from './render/fx';
 import { fadeFx } from './render/fade';
 import { angDiff, heroFx, heroLight, makeBoss, makeCrawler, makeGull, makeHauler, makeHero, makePicket, makeTurret, poseBiped, toon, type FoeRig, type Rig } from './render/toon';
 import { HeroFx } from './render/herofx';
+import { Warnings, type Warn } from './render/warn';
 import { Ambient } from './render/ambient';
-import { blob } from './render/textures';
+import { blob, glow as glowTex } from './render/textures';
 import { audio } from './audio/audio';
 import { DEATH_RADIO, FLOOR_RADIO } from './story';
 import { POWERS, pickPower, type PowerKind, type WeaponPower } from './powers';
@@ -34,10 +35,45 @@ export interface Foe {
   t: number; cd: number; state: string; st: number; stun: number; flash: number;
   dead: boolean; deathT: number; champion: boolean; burst: number; aim: number; phase: number; shadow: THREE.Mesh;
   enter: number; tell: number; smokeT: number; broke: boolean; aura?: THREE.Mesh; open: number;
+  // 0.6.0 combat
+  plates: number; core?: THREE.Mesh; guard?: THREE.Mesh; mini?: string; decoy?: boolean; charges: number; split: boolean; flank: number; glint: boolean; zapT: number;
 }
+/** 0.6.0 (idea 9): a live power cable across a fight room's floor that arcs on a beat, hurting whatever stands on it. */
+interface Cable { x0: number; x1: number; z: number; room: Room; t: number; obj: THREE.Group; glow: THREE.Mesh; hit: Set<Foe>; hitP: boolean }
+const CABLE_PERIOD = 3.4, CABLE_LIVE = 1.0, CABLE_WARN = 0.8;
+const MINI_NAMES: Record<string, string> = { docks: 'BOLLARD · DOCK LOADER', transit: 'TURNSTILE · CROWD WARDEN', servers: 'CACHE · STACK SENTINEL' };
 interface Round { x: number; z: number; vx: number; vz: number; r: number; dmg: number; life: number; col: number; pierce: number; big: boolean; hit?: Set<Foe>; accel?: number; turn?: number; bounce?: number; arc?: boolean; home?: boolean; y?: number }
 interface Pickup { x: number; z: number; kind: PowerKind; t: number; obj: THREE.Object3D }
-interface Spawn { x: number; z: number; type: FoeType; t: number; champion: boolean }
+interface Spawn { x: number; z: number; type: FoeType; t: number; champion: boolean; mini?: string }
+
+const MELEE_T = 0.26, COOL_LO = 0.62, COOL_HI = 0.86;
+/** 0.6.0: the heat gauge arc (filled from the bottom, the cool-down band outlined). */
+function makeHeatArc(): THREE.Mesh {
+  const a0 = Math.PI * 0.62, al = Math.PI * 0.76;
+  const geo = new THREE.RingGeometry(1.28, 1.44, 40, 1, a0, al); geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uHeat: { value: 0 }, uHot: { value: 0 }, uT: { value: 0 }, uLo: { value: COOL_LO }, uHi: { value: COOL_HI } },
+    transparent: true, depthWrite: false,
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `uniform float uHeat, uHot, uT, uLo, uHi; varying vec3 vP;
+      void main(){
+        float a = atan(-vP.z, vP.x); if (a < 0.0) a += 6.2831853;
+        float t = 1.0 - (a - ${a0.toFixed(5)}) / ${al.toFixed(5)};
+        float r = length(vP.xz); float edge = smoothstep(1.28, 1.3, r) * (1.0 - smoothstep(1.42, 1.44, r));
+        vec3 base = vec3(0.06, 0.1, 0.12); float al = 0.55;
+        vec3 fill = mix(vec3(1.0, 0.78, 0.3), vec3(1.0, 0.36, 0.12), smoothstep(0.5, 1.0, t));
+        if (uHot > 0.5) fill = mix(vec3(1.0, 0.2, 0.08), vec3(1.0, 0.7, 0.4), 0.5 + 0.5 * sin(uT * 30.0));
+        vec3 col = t < uHeat ? fill : base;
+        if (t < uHeat) al = 0.95;
+        float band = step(uLo, t) * step(t, uHi);
+        if (band > 0.5 && t >= uHeat) { col = vec3(0.45, 0.85, 1.0) * 0.6; al = 0.7; }
+        if (band > 0.5 && t < uHeat && uHot < 0.5) { col = mix(fill, vec3(0.6, 0.95, 1.0), 0.6 + 0.4 * sin(uT * 18.0)); }
+        gl_FragColor = vec4(col, al * edge);
+      }`,
+  });
+  const m = new THREE.Mesh(geo, mat); m.renderOrder = 6; m.visible = false; m.frustumCulled = false;
+  return m;
+}
 
 export interface GameEvents {
   radio(lines: string[], who?: 'op' | 'hero'): void;
@@ -53,7 +89,8 @@ export class Game {
   fx: Fx;
   hero: Rig; heroShadow: THREE.Mesh; heroContact: THREE.Mesh;
   p = { x: 0, z: 0, vx: 0, vz: 0, hp: 100, maxHp: 100, aimYaw: 0, shotYaw: 0, moveYaw: 0, roll: 0, rollCd: 0, rx: 0, rz: 0, inv: 0, fireCd: 0, pulseCd: 0, surge: 0, dead: 0, recoil: 0, power: '' as '' | WeaponPower, powerT: 0, hurtT: 0,
-    drone: 0, shield: 0, slip: 0, overclock: 0, magnet: 0, echo: 0, rail: 0, pulseMax: 7 };
+    drone: 0, shield: 0, slip: 0, overclock: 0, magnet: 0, echo: 0, rail: 0, pulseMax: 7,
+    heat: 0, hot: 0, focus: 0, cooled: 0, meleeCd: 0, meleeT: 0, meleeYaw: 0, dodged: false, marked: 0, firing: false };
   private droneObj: THREE.Group | null = null; private droneCd = 0; private shieldObj: THREE.Mesh | null = null;
   private echoes: { x: number; z: number; t: number; obj: THREE.Object3D }[] = [];
   foes: Foe[] = [];
@@ -72,10 +109,20 @@ export class Game {
   boss: Foe | null = null;
   hfx: HeroFx; amb2: Ambient;
   alarm = 0;
+  // 0.6.0 combat
+  hitstop = 0;
+  callouts: { text: string; col: string; x: number; z: number; t: number }[] = [];
+  private calloutLast: Record<string, number> = {};
+  warns: Warn[] = []; warn: Warnings;
+  cables: Cable[] = [];
+  mini: Foe | null = null; miniWave = -1; lastDodge = -9;
+  heatArc: THREE.Mesh;
   debris: { o: THREE.Object3D; vx: number; vy: number; vz: number; sx: number; sz: number; life: number }[] = [];
 
   constructor(public ev: GameEvents, public quality: 'high' | 'low') {
     this.fx = new Fx(this.scene);
+    this.warn = new Warnings(this.scene);
+    this.heatArc = makeHeatArc(); this.scene.add(this.heatArc);
     this.amb = new THREE.AmbientLight(0xffffff, 1); this.scene.add(this.amb);
     this.key = new THREE.DirectionalLight(0xffffff, 0.6); this.key.position.set(-6, 20, 8); this.scene.add(this.key);
     const nLights = quality === 'high' ? 6 : 3;
@@ -111,6 +158,9 @@ export class Game {
     for (const e of this.echoes) this.scene.remove(e.obj); this.echoes = [];
     this.foes = []; this.rounds = []; this.myRounds = []; this.pickups = []; this.spawns = []; this.waves = []; this.waveRoom = null; this.boss = null;
     this.fx.clear();
+    for (const c of this.cables) this.scene.remove(c.obj);
+    this.cables = []; this.mini = null; this.callouts = []; this.hitstop = 0;
+    Object.assign(this.p, { heat: 0, hot: 0, focus: 0, cooled: 0, meleeCd: 0, meleeT: 0, marked: 0 });
     this.floor = n;
     const z = zoneOf(n);
     this.zone = z.zone;
@@ -132,6 +182,7 @@ export class Game {
     this.leaving = false; this.liftT = 0;
     this.flowField = null;
     this.placeHero(); this.hfx.reset();
+    this.layCables();
     // turrets placed in the bigger fight rooms (later floors)
     const lines = FLOOR_RADIO[n] ?? [`${z.zone.name}, deck ${z.local + 1}. Clear each room; the doors open when it is quiet.`];
     this.ev.banner(`FLOOR ${n + 1}`, z.boss ? 'THE CROWN — WARDEN CORE' : z.zone.name);
@@ -140,7 +191,12 @@ export class Game {
 
   // ------------------------------------------------------------------ main step
   update(dt: number, inp: PlayerInput) {
-    if (this.slow > 0) { this.slow -= dt; dt *= 0.35; }
+    const raw = dt;
+    // 0.6.0 (idea 1): a beat of hit-stop on kills, so they land
+    if (this.hitstop > 0) { this.hitstop -= raw; dt *= 0.06; }
+    if (this.slow > 0) { this.slow -= raw; dt *= 0.35; }
+    this.warns = [];
+    for (let i = this.callouts.length - 1; i >= 0; i--) { this.callouts[i].t -= raw; if (this.callouts[i].t <= 0) this.callouts.splice(i, 1); }
     this.time += dt;
     this.updatePlayer(dt, inp);
     this.updateRooms(dt);
@@ -149,6 +205,7 @@ export class Game {
     this.updateFoes(this.p.slip > 0 ? dt * 0.35 : dt);
     this.drawLasers();
     this.updateRounds(dt);
+    this.updateCables(dt);
     this.updatePickups(dt);
     this.alarm += ((this.waveRoom ? 1 : 0) - this.alarm) * Math.min(1, dt * 3);
     this.updateLights();
@@ -157,8 +214,12 @@ export class Game {
     if (this.chainT > 0) { this.chainT -= dt; if (this.chainT <= 0) this.chain = 0; }
     this.shake = Math.max(0, this.shake - dt * 2.5);
     // draw
+    const p0 = this.p;
     const spawnFx = this.spawns.map(s => ({ x: s.x, z: s.z, k: 1 - s.t / 0.9, col: s.champion ? 0xffd040 : 0xff6a2a }));
     this.fx.draw(dt, this.cam, this.rounds, this.myRounds, spawnFx);
+    if (p0.marked > 0) this.warns.push({ kind: 'ring', x: p0.x, z: p0.z, r: 1.0, k: 0.9, col: 0xff3020 });
+    this.warn.draw(this.warns, this.time);
+    this.updateHeatArc();
     const p = this.p;
     let laser = 0; while (laser < 9 && !this.level.blocksShot(p.x + Math.sin(p.shotYaw) * laser, p.z + Math.cos(p.shotYaw) * laser)) laser += 0.5;
     this.hfx.update(dt, this.time, p, Math.hypot(p.vx, p.vz), Math.max(0, laser - 0.8), this.hero.root.visible);
@@ -206,6 +267,7 @@ export class Game {
     if (p.dead < 0) return;
     p.inv = Math.max(0, p.inv - dt); p.rollCd = Math.max(0, p.rollCd - dt); p.fireCd -= dt; p.pulseCd = Math.max(0, p.pulseCd - dt); p.recoil = Math.max(0, p.recoil - dt * 8); p.hurtT = Math.max(0, p.hurtT - dt);
     if (p.powerT > 0) { p.powerT -= dt; if (p.powerT <= 0) { p.power = ''; p.rail = 0; } }
+    p.meleeCd = Math.max(0, p.meleeCd - dt); p.meleeT = Math.max(0, p.meleeT - dt); p.focus = Math.max(0, p.focus - dt); p.cooled = Math.max(0, p.cooled - dt); p.marked = Math.max(0, p.marked - dt);
     this.updateBuffs(dt);
     const ml = Math.hypot(inp.mx, inp.mz);
     this.lastInp = inp;
@@ -214,7 +276,7 @@ export class Game {
     // roll
     if (inp.roll && p.roll <= 0 && p.rollCd <= 0) {
       const dx = ml > 0.15 ? inp.mx / ml : Math.sin(p.aimYaw), dz = ml > 0.15 ? inp.mz / ml : Math.cos(p.aimYaw);
-      p.roll = 0.36; p.rx = dx; p.rz = dz; p.rollCd = 0.62; p.moveYaw = Math.atan2(dx, dz);
+      p.roll = 0.36; p.rx = dx; p.rz = dz; p.rollCd = 0.62; p.moveYaw = Math.atan2(dx, dz); p.dodged = false;
       audio.play('roll');
       if (p.echo > 0) this.dropEcho(p.x, p.z);
     }
@@ -226,14 +288,29 @@ export class Game {
     p.pulseMax = p.overclock > 0 ? 7 / 3 : 7; if (p.pulseCd > p.pulseMax) p.pulseCd = p.pulseMax;
     if (inp.surge && p.surge >= 100) this.surge();
     const speed = p.roll > 0 ? 0 : Math.hypot(vx, vz);
-    poseBiped(this.hero, this.time, speed, p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3, shot: p.shotYaw });
+    const swing = p.meleeT > 0 ? 1 - p.meleeT / MELEE_T : 0;
+    poseBiped(this.hero, this.time, speed, swing > 0 ? p.meleeYaw : p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3, shot: swing > 0 ? undefined : p.shotYaw, melee: swing });
     this.placeHero();
     // fire: after the pose, so the shot leaves this frame's muzzle along this frame's aim
     { const m = this.hero.muzzle.getWorldPosition(_m); this.gunY = m.y; p.shotYaw = this.shotYaw(m); }
+    // 0.6.0 (idea 7): firing with a machine right on top of him swings the carbine's stock instead
+    if (inp.fire && p.roll <= 0 && p.meleeCd <= 0 && p.meleeT <= 0) { const t = this.meleeTarget(); if (t) this.melee(t); }
     if (p.power === 'rail') {
       if (inp.fire && p.roll <= 0) { p.rail += dt; if (p.rail >= 0.7) this.fireRail(); }
       else p.rail = Math.max(0, p.rail - dt * 2);
-    } else if (inp.fire && p.roll <= 0 && p.fireCd <= 0) this.fire();
+    } else if (inp.fire && p.roll <= 0 && p.fireCd <= 0 && p.hot <= 0 && p.meleeT <= 0) this.fire();
+    // 0.6.0 (idea 4): the carbine heats as it fires; let go in the marked band for an instant cool-down
+    const firing = inp.fire && p.roll <= 0 && p.power !== 'rail';
+    if (p.hot > 0) {
+      p.hot -= dt; p.heat = Math.max(0, p.heat - dt * 0.85);
+      if (Math.random() < dt * 16) { const m = this.hero.muzzle.getWorldPosition(_m); this.fx.puff(m.x, m.y + 0.1, m.z, 0.35); }
+      if (p.hot <= 0) { p.heat = Math.min(p.heat, 0.2); audio.play('tick', 0.8); }
+    } else if (!firing) p.heat = Math.max(0, p.heat - dt * 0.55);
+    if (p.firing && !firing && p.hot <= 0 && p.heat >= COOL_LO && p.heat <= COOL_HI) {
+      p.heat = 0; p.cooled = 2.2;
+      this.say('COOLED', '#7fe8ff'); this.fx.ring(p.x, p.z, 1.6, 0x80e8ff, 0.3); audio.play('chime', 0.7, 1.3);
+    }
+    p.firing = firing;
     // blink while invulnerable after a hit
     this.hero.root.visible = !(p.hurtT > 0 && Math.floor(this.time * 20) % 2 === 0);
   }
@@ -293,6 +370,9 @@ export class Game {
     const p = this.p;
     const rate = p.power === 'rapid' ? 0.065 : 0.115;
     p.fireCd = rate; p.recoil = 1;
+    p.heat += p.power === 'rapid' ? 0.016 : p.power === 'spread' ? 0.03 : 0.024;
+    if (p.heat >= 1) { p.heat = 1; p.hot = 1.1; this.say('OVERHEAT', '#ffa060'); audio.play('skid', 0.9, 0.7); audio.play('clank', 0.5, 0.6); }
+    const boost = (p.focus > 0 ? 1.6 : 1) * (p.cooled > 0 ? 1.3 : 1);
     const m = new THREE.Vector3(); this.hero.muzzle.getWorldPosition(m);
     const angs = p.power === 'spread' ? [-0.18, 0, 0.18] : [(Math.random() - 0.5) * 0.04];
     for (const a of angs) {
@@ -300,8 +380,8 @@ export class Game {
       const pw = p.power;
       // rounds carry the hero's own speed, so on screen (the camera rides with the hero) they run straight along the aim
       const cvx = p.roll > 0 ? 0 : p.vx, cvz = p.roll > 0 ? 0 : p.vz;
-      this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s + cvx, vz: Math.cos(yaw) * s + cvz, r: 0.18, dmg: pw === 'pierce' ? 14 : 10, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
-        col: pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xffe070, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
+      this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s + cvx, vz: Math.cos(yaw) * s + cvz, r: 0.18, dmg: (pw === 'pierce' ? 14 : 10) * boost, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
+        col: boost > 1 ? 0xfff0c0 : pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xffe070, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
         bounce: pw === 'ricochet' ? 2 : 0, arc: pw === 'arc', home: pw === 'homing' });
     }
     this.fx.muzzle(m.x, m.y, m.z);
@@ -412,25 +492,31 @@ export class Game {
 
   private surge() {
     const p = this.p;
-    p.surge = 0; this.slow = 0.6; this.shake = 1;
+    // idea 8: let it go with a chain of five or more for an OVERDRIVE surge (wider, harder, every target goes up)
+    const over = this.chain >= 5;
+    p.surge = 0; this.slow = over ? 0.9 : 0.6; this.shake = 1;
     audio.play('surge');
     this.hfx.surge();
     this.fx.ring(p.x, p.z, 16, 0xffb040, 0.8); this.fx.ring(p.x, p.z, 9, 0xffffff, 0.5);
     for (const b of this.rounds) this.fx.sparksAt(b.x, 1, b.z, 1, 0xffd070, 2);
     this.rounds = [];
     let prev = { x: p.x, z: p.z };
-    const targets = this.foes.filter(f => !f.dead && Math.hypot(f.x - p.x, f.z - p.z) < 18).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+    const targets = this.foes.filter(f => !f.dead && Math.hypot(f.x - p.x, f.z - p.z) < (over ? 24 : 18)).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
     for (const f of targets) {
       this.fx.bolt(prev.x, 1.2, prev.z, f.x, 1.1, f.z, 0xffd060);
-      this.damage(f, f.type === 'boss' ? 400 : 160, 0, 0);
+      this.damage(f, (f.type === 'boss' ? 400 : 160) * (over ? 1.5 : 1), 0, 0);
+      if (over) this.fx.explode(f.x, f.z, 0.7);
       prev = f;
     }
-    this.ev.banner('SURGE', '');
+    if (over) { this.fx.ring(p.x, p.z, 24, 0xffd060, 0.9); this.hitstop = 0.12; }
+    this.ev.banner(over ? 'OVERDRIVE SURGE' : 'SURGE', over ? `CHAIN ×${this.chain}` : '');
   }
 
   hurt(dmg: number, fromX: number, fromZ: number) {
     const p = this.p;
-    if (p.inv > 0 || p.roll > 0 || p.dead) return;
+    if (p.dead) return;
+    if (p.roll > 0) { this.perfectDodge(fromX, fromZ); return; }
+    if (p.inv > 0) return;
     if (p.shield > 0) {
       p.shield--; p.inv = 0.4; audio.play(p.shield <= 0 ? 'shieldBreak' : 'clank', 0.9, p.shield <= 0 ? 1 : 0.6); this.fx.sparksAt(p.x, 1.2, p.z, 10, 0x80c0ff, 5);
       if (p.shield === 0) { this.shieldBurst(); this.ev.banner('SHIELD BROKE', ''); }
@@ -494,8 +580,15 @@ export class Game {
           const cost = t === 'crawler' ? 0.8 : t === 'hauler' ? 4 : t === 'turret' ? 2.5 : 1.4;
           if (t === 'crawler') { list.push('crawler', 'crawler'); b -= cost * 2; } else { list.push(t); b -= cost; }
         }
+        // 0.6.0 (idea 5): every wave mixes shooters with rushers so they work together
+        const ranged = (t: FoeType) => t === 'gull' || t === 'picket' || t === 'turret' || t === 'hauler';
+        const rangedPool = pool.filter(t => ranged(t as FoeType)) as FoeType[];
+        if (!list.some(ranged) && rangedPool.length) list.push(rangedPool[Math.floor(lv.rand() * rangedPool.length)]);
+        if (!list.includes('crawler') && pool.includes('crawler') && depth >= 1) list.push('crawler', 'crawler');
         this.waves.push(list);
       }
+      // idea 10: the second deck of each zone ends with its foreman
+      if (r.kind === 'lift' && z.local === 1) this.miniWave = this.waves.length - 1; else this.miniWave = -1;
     }
     this.waveTotal = this.waves.length;
     if (r.kind !== 'boss') this.ev.banner('LOCKDOWN', `${this.waveTotal} WAVE${this.waveTotal === 1 ? '' : 'S'}`);
@@ -516,6 +609,11 @@ export class Game {
       const champion = t !== 'boss' && t !== 'crawler' && this.floor >= 1 && this.level.rand() < 0.08;
       this.spawns.push({ x, z, type: t, t: 0.9 + this.level.rand() * 0.4, champion });
     }
+    if (this.waveNo - 1 === this.miniWave && cells.length) {
+      const [x, z] = cells[Math.floor(cells.length / 2)];
+      this.spawns.push({ x, z, type: 'hauler', t: 1.6, champion: true, mini: MINI_NAMES[this.zone.key] ?? 'FOREMAN' });
+      this.miniWave = -1;
+    }
     audio.play('spawn');
   }
 
@@ -531,11 +629,21 @@ export class Game {
   private updateSpawns(dt: number) {
     for (let i = this.spawns.length - 1; i >= 0; i--) {
       const s = this.spawns[i]; s.t -= dt;
-      if (s.t <= 0) { this.spawns.splice(i, 1); this.addFoe(s.type, s.x, s.z, this.waveRoom, s.champion); this.fx.ring(s.x, s.z, 1.6, 0xff6a2a, 0.3); }
+      if (s.t <= 0) {
+        this.spawns.splice(i, 1);
+        const f = this.addFoe(s.type, s.x, s.z, this.waveRoom, s.champion, !!s.mini); this.fx.ring(s.x, s.z, 1.6, 0xff6a2a, 0.3);
+        if (s.mini) {
+          // idea 10: the deck foreman, a huge gold loader with a name and its own health bar
+          f.mini = s.mini; f.hp = f.maxHp = DEFS.hauler.hp * (1 + Math.min(0.6, this.floor * 0.08)) * 6;
+          f.rig.root.scale.setScalar(1.75); f.r = DEFS.hauler.r * 1.6; f.shadow.scale.setScalar(1.4); f.enter = 1.2;
+          this.mini = f; this.ev.banner(s.mini.split(' · ')[0], s.mini.split(' · ')[1]);
+          this.ev.radio(['Big signal. That is the deck foreman. Get behind it and hit the core.']);
+        }
+      }
     }
   }
 
-  addFoe(type: FoeType, x: number, z: number, room: Room | null, champion = false): Foe {
+  addFoe(type: FoeType, x: number, z: number, room: Room | null, champion = false, quiet = false): Foe {
     const look = { zone: this.zone.key, champion };
     const rig = type === 'gull' ? makeGull(look) : type === 'crawler' ? makeCrawler(look) : type === 'picket' ? makePicket(look) : type === 'hauler' ? makeHauler(look) : type === 'turret' ? makeTurret(look) : makeBoss(look);
     if (this.quality === 'high') rig.root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.ink) m.castShadow = true; });
@@ -545,18 +653,32 @@ export class Game {
     const hp = d.hp * (type === 'boss' ? 1 : scale) * (champion ? 3 : 1);
     if (champion) rig.root.scale.setScalar(1.3);
     this.scene.add(rig.root);
-    const f: Foe = { type, x, z, vx: 0, vz: 0, yaw: Math.atan2(this.p.x - x, this.p.z - z), hp, maxHp: hp, r: d.r * (champion ? 1.3 : 1), rig, room, t: Math.random() * 3, cd: 1 + Math.random() * 1.2, state: 'idle', st: 0, stun: 0, flash: 0, dead: false, deathT: 0, champion, burst: 0, aim: 0, phase: 0, shadow: this.shadow(d.r * 2.6 * (champion ? 1.3 : 1)), enter: type === 'boss' ? 2.2 : 0.7, tell: 0, smokeT: 0, broke: false, open: 0 };
+    const f: Foe = { type, x, z, vx: 0, vz: 0, yaw: Math.atan2(this.p.x - x, this.p.z - z), hp, maxHp: hp, r: d.r * (champion ? 1.3 : 1), rig, room, t: Math.random() * 3, cd: 1 + Math.random() * 1.2, state: 'idle', st: 0, stun: 0, flash: 0, dead: false, deathT: 0, champion, burst: 0, aim: 0, phase: 0, shadow: this.shadow(d.r * 2.6 * (champion ? 1.3 : 1)), enter: type === 'boss' ? 2.2 : 0.7, tell: 0, smokeT: 0, broke: false, open: 0,
+      plates: 0, charges: 0, split: false, flank: Math.random() < 0.5 ? -1 : 1, glint: false, zapT: 0 };
     if (champion) { const a = new THREE.Mesh(new THREE.RingGeometry(d.r * 1.5, d.r * 1.9, 32), new THREE.MeshBasicMaterial({ map: blob(), color: 0xffc030, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); a.rotation.x = -Math.PI / 2; a.position.y = 0.06; this.scene.add(a); f.aura = a; }
+    // 0.6.0 (idea 2): a glowing core on the back of loaders and androids; (idea 10) champion androids carry a shield
+    if (type === 'hauler' || type === 'picket') {
+      const core = new THREE.Mesh(new THREE.SphereGeometry(type === 'hauler' ? 0.3 : 0.17, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffb040 }));
+      core.position.set(0, type === 'hauler' ? 1.95 : 1.3, type === 'hauler' ? -0.95 : -0.3);
+      const halo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: blob(), color: 0xffa030, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }));
+      (halo.material as THREE.MeshBasicMaterial).map = glowTex(); (halo.material as THREE.MeshBasicMaterial).opacity = 0.9; halo.scale.setScalar(type === 'hauler' ? 1.6 : 0.9); core.add(halo);
+      rig.root.add(core); f.core = core;
+      if (type === 'picket' && champion) {
+        const g = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 1.7, 16, 1, true, -0.9, 1.8), new THREE.MeshBasicMaterial({ color: 0x70d0ff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+        g.position.set(0, 1.0, 0); rig.root.add(g); f.guard = g;
+      }
+    }
     rig.root.position.set(x, 0, z);
     this.foes.push(f);
     if (type === 'boss') { this.boss = f; audio.song('boss'); }
-    if (champion) this.ev.banner('CHAMPION', type.toUpperCase());
+    if (champion && !quiet) this.ev.banner('CHAMPION', type.toUpperCase());
     return f;
   }
 
   // ------------------------------------------------------------------ foes
   private foeShoot(f: Foe, yaw: number, speed: number, col: number, r = 0.22, dmg = 12, extra: Partial<Round> = {}) {
     const m = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m);
+    if (this.p.marked > 0) speed *= 1.2;   // a gull has painted him: everything shoots harder
     this.rounds.push({ x: m.x, z: m.z, vx: Math.sin(yaw) * speed, vz: Math.cos(yaw) * speed, r, dmg, life: 5, col, pierce: 0, big: false, ...extra });
   }
 
@@ -616,7 +738,9 @@ export class Game {
       switch (f.type) {
         case 'crawler': {
           chase();
-          if (sees && dist < 6) { mvx = dx / dist; mvz = dz / dist; }
+          // 0.6.0 (idea 5): crawlers swing out wide and come in from the sides
+          if (sees && dist < 10 && dist >= 3.2) { const fl = f.flank * Math.min(1, (dist - 3.2) / 4); mvx = (dx / dist) * 0.7 + (dz / dist) * fl * 0.75; mvz = (dz / dist) * 0.7 - (dx / dist) * fl * 0.75; }
+          else if (sees && dist < 6) { mvx = dx / dist; mvz = dz / dist; }
           f.cd -= dt;
           if (dist < f.r + 0.65 && f.cd <= 0 && alive && f.stun <= 0) { f.cd = 0.9; this.hurt(10 + tier * 4, f.x, f.z); audio.play('bite'); }
           break;
@@ -624,7 +748,25 @@ export class Game {
         case 'gull': {
           keepAt(8);
           f.cd -= dt;
+          // idea 10: a champion gull splits off two decoys the first time it is badly hurt
+          if (f.champion && !f.split && f.hp < f.maxHp * 0.5) {
+            f.split = true; this.say('DECOYS', '#ffd040', f.x, f.z);
+            for (const s2 of [-1, 1]) { const d2 = this.addFoe('gull', f.x + s2 * 1.6, f.z + 0.5, f.room, true, true); d2.decoy = true; d2.hp = d2.maxHp = 6; d2.enter = 0; d2.cd = 0.6 + Math.random(); this.fx.ring(d2.x, d2.z, 1.2, 0xffd040, 0.3); }
+          }
+          // idea 5: a gull paints the courier with its laser when heavier guns are about; while he is marked they hit harder
+          if (f.state === 'mark') {
+            speed *= 0.3; f.st -= dt;
+            const m2 = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m2); this.aimLines.push([m2.x, m2.z, toP]);
+            if (!sees || f.stun > 0) { f.state = ''; f.cd = 1.5; }
+            else if (f.st <= 0) { f.state = ''; f.cd = 2.4; p.marked = 3.2; this.say('MARKED', '#ff6040'); audio.play('charge', 0.6, 1.7); }
+            break;
+          }
+          if (f.cd <= 0 && sees && alive && f.stun <= 0 && p.marked <= 0 && !f.decoy && Math.random() < 0.35 && this.foes.some(o => !o.dead && o !== f && (o.type === 'picket' || o.type === 'hauler' || o.type === 'turret'))) {
+            f.state = 'mark'; f.st = 1.1; break;
+          }
+          if (f.cd < 0.4 && sees && !f.glint) { f.glint = true; const m3 = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m3); this.fx.glint(m3.x, m3.y, m3.z); }
           if (f.cd <= 0 && sees && alive && f.stun <= 0) {
+            f.glint = false;
             f.cd = 2.2 - tier * 0.6;
             const n = f.champion ? 5 : 3, spread = 0.28;
             for (let k = 0; k < n; k++) this.foeShoot(f, toP + (k - (n - 1) / 2) * spread, 7 + tier * 2, ROUND_COL.pink);
@@ -640,9 +782,14 @@ export class Game {
             if (f.st <= 0) { f.st = 0.11; f.burst--; this.foeShoot(f, f.aim + (Math.random() - 0.5) * 0.06, 12 + tier * 3, ROUND_COL.amber, 0.2, 12); audio.play('foeShot', 0.7, 1.3); }
           } else if (f.cd <= 0 && sees && alive && f.stun <= 0) {
             f.state = 'aim'; f.st -= dt;
-            if (f.st < -0.55) { f.cd = 2.6 - tier * 0.6; f.burst = f.champion ? 7 : 4; f.st = 0; f.aim = toP; f.state = ''; }
+            if (f.st < -0.55) {
+              f.cd = 2.6 - tier * 0.6; f.burst = f.champion ? 7 : 4; f.st = 0; f.state = '';
+              // idea 5: they lead their target, and take it in turns so the fire keeps coming
+              const tt = dist / (12 + tier * 3) * 0.6; f.aim = Math.atan2(p.x + p.vx * tt - f.x, p.z + p.vz * tt - f.z);
+              for (const o of this.foes) if (o !== f && o.type === 'picket' && !o.dead && o.state !== 'aim' && o.burst <= 0) o.cd = Math.max(o.cd, 0.9);
+            }
             speed = 0;
-          } else f.st = 0;
+          } else { f.st = 0; if (p.marked > 0) f.cd -= dt * 0.8; }
           break;
         }
         case 'hauler': {
@@ -650,16 +797,32 @@ export class Game {
           if (f.state === 'charge') {
             speed = 11; mvx = Math.sin(f.aim); mvz = Math.cos(f.aim); f.st -= dt;
             if (dist < f.r + 0.6 && alive) { this.hurt(24, f.x, f.z); f.st = 0; }
-            if (f.st <= 0) { f.state = ''; f.cd = 2.5; }
+            if (f.st <= 0) {
+              f.state = ''; f.cd = 2.5;
+              // idea 10: a champion loader (and a foreman) chains its charges
+              if ((f.champion || f.mini) && f.charges < (f.mini ? 2 : 1) && alive) { f.charges++; f.state = 'wind'; f.st = 0.45; audio.play('charge', 0.7, 1.2); }
+              else f.charges = 0;
+            }
           } else if (f.state === 'wind') {
             speed = 0; f.st -= dt; f.aim = toP;
+            // idea 6: the charge lane is painted on the floor while it winds up
+            this.warns.push({ kind: 'lane', x: f.x, z: f.z, yaw: f.aim, len: 11 * 0.9 + f.r, w: f.r * 2.1, k: 1 });
             if (f.st <= 0) { f.state = 'charge'; f.st = 0.9; audio.play('door', 0.6, 1.6); }
           } else {
             chase();
+            if (p.marked > 0 && f.cd > 0.7) f.cd = 0.7;
+            if (f.cd < 0.6 && sees && alive && f.stun <= 0 && f.phase % 2 === 0) this.warns.push({ kind: 'ring', x: f.x, z: f.z, r: f.r * 1.4 + (0.6 - Math.max(0, f.cd)) * 4, k: 1 - Math.max(0, f.cd) / 0.6 });
+            // a foreman calls for crawlers once it is half gone
+            if (f.mini && !f.split && f.hp < f.maxHp * 0.5) {
+              f.split = true; this.say('REINFORCEMENTS', '#ff9a50', f.x, f.z);
+              const cells = this.level.spawnCells(f.room ?? this.level.rooms[1], p.x, p.z, 5);
+              for (let k = 0; k < 4; k++) { const c = cells[Math.floor(Math.random() * cells.length)]; if (c) this.spawns.push({ x: c[0], z: c[1], type: 'crawler', t: 0.9, champion: false }); }
+            }
             if (f.cd <= 0 && sees && alive && f.stun <= 0) {
               if (f.phase++ % 2 === 0) {
                 const n = f.champion ? 22 : 16; const off = Math.random();
                 for (let k = 0; k < n; k++) this.foeShoot(f, (k + off) / n * Math.PI * 2, 6 + tier * 1.5, ROUND_COL.violet, 0.26, 14);
+                if (f.mini) setTimeout(() => { if (f.dead) return; for (let k = 0; k < n; k++) this.foeShoot(f, (k + off + 0.5) / n * Math.PI * 2, 5 + tier * 1.5, ROUND_COL.amber, 0.26, 14); audio.play('foeRing'); }, 420);
                 audio.play('foeRing'); f.cd = 3.2 - tier * 0.6;
               } else if (dist < 14) { f.state = 'wind'; f.st = 0.8; audio.play('charge'); f.cd = 3; }
               else f.cd = 1;
@@ -675,6 +838,7 @@ export class Game {
             if (f.st <= 0) { f.state = ''; f.cd = 2; }
           } else if (f.state === 'spin') {
             f.st -= dt; f.aim += dt * 9 * (1 - f.st / 0.6);
+            this.warns.push({ kind: 'ring', x: f.x, z: f.z, r: 2 + (0.6 - f.st) * 5, k: 1 - f.st / 0.6 });
             if (f.st <= 0) { f.state = 'spray'; f.st = 2.6; }
           } else if (f.cd <= 0 && sees && alive && f.stun <= 0) { f.state = 'spin'; f.st = 0.6; f.aim = toP; audio.play('charge', 0.5, 1.5); }
           break;
@@ -682,6 +846,9 @@ export class Game {
         case 'boss': this.bossThink(f, dt, dist, toP, tier); speed = DEFS.boss.speed; { const cx = (this.level.rooms[1].x0 + this.level.rooms[1].w / 2) * CELL, cz = (this.level.rooms[1].z0 + this.level.rooms[1].h / 2) * CELL; mvx = Math.sin(f.t * 0.3) * 0.6 + (cx - f.x) * 0.05; mvz = Math.cos(f.t * 0.23) * 0.5 + (cz - f.z) * 0.05; } break;
       }
       if (f.stun > 0) speed = 0;
+      // idea 7: a stunned machine with little left glows gold underneath: strike it to finish it
+      if (f.stun > 0 && f.hp <= f.maxHp * 0.35 && !f.mini && f.type !== 'boss') this.warns.push({ kind: 'ring', x: f.x, z: f.z, r: f.r * 1.5 + 0.2, k: 1, col: 0xffc030 });
+      if (f.core) { const hm = f.core.children[0] as THREE.Mesh; if (hm) (hm.material as THREE.MeshBasicMaterial).opacity = 0.6 + Math.sin(f.t * 8) * 0.3; }
       // move with separation from other foes
       for (const o of this.foes) { if (o === f || o.dead) continue; const ox = f.x - o.x, oz = f.z - o.z, od = Math.hypot(ox, oz); if (od < f.r + o.r && od > 0.01) { mvx += (ox / od) * 0.8; mvz += (oz / od) * 0.8; } }
       const ml = Math.hypot(mvx, mvz);
@@ -741,6 +908,7 @@ export class Game {
     }
     if (f.state === 'lance') {
       f.st -= dt;
+      if (f.burst > 0.05) this.warns.push({ kind: 'lane', x: f.x, z: f.z, yaw: f.aim, len: 22, w: 1.6, k: 1 });
       if ((f.burst -= dt) <= 0) { f.burst = 0.05; this.foeShoot(f, f.aim + (Math.random() - 0.5) * 0.05, 15, ROUND_COL.cyan, 0.24, 16); }
       if (f.st <= 0) { f.state = ''; f.cd = 1.2; }
       return;
@@ -851,13 +1019,41 @@ export class Game {
   damage(f: Foe, dmg: number, kx: number, kz: number) {
     if (f.dead || f.enter > 0) return;
     if (f.type === 'boss' && f.open < 0.5) { dmg *= 0.25; if (Math.random() < 0.3) audio.play('clank', 0.4, 0.7); }
+    // 0.6.0 (ideas 2 and 10): a glowing core on the back of loaders and androids takes double; a champion android's
+    // shield stops most of what hits it from the front
+    if ((kx || kz) && (f.type === 'hauler' || f.type === 'picket')) {
+      const dot = kx * Math.sin(f.yaw) + kz * Math.cos(f.yaw);
+      if (f.guard && dot < -0.3) { dmg *= 0.15; this.fx.sparksAt(f.x - kx * 0.8, 1.1, f.z - kz * 0.8, 2, 0x80d8ff, 4); audio.play('clank', 0.35, 1.4); this.say('SHIELDED', '#9fd8ff', f.x, f.z, 1.6); }
+      else if (dot > 0.35) { dmg *= 2; this.fx.hit(f.x, f.type === 'hauler' ? 2 : 1.3, f.z, 0xffd040); this.say('WEAK POINT', '#ffd040', f.x, f.z, 1.2); }
+    }
+    // idea 8: a machine stunned by the Pulse (or a stock strike) takes half as much again
+    if (f.stun > 0 && f.type !== 'boss') { dmg *= 1.5; if (Math.random() < 0.4) this.fx.sparksAt(f.x, 1.2, f.z, 2, 0x9fe8ff, 4); }
     f.hp -= dmg; f.flash = 1;
-    if (f.type !== 'boss' && f.type !== 'turret' && f.type !== 'hauler') { f.vx += kx * 2; f.vz += kz * 2; }
+    // idea 1: shots shove the light machines back, and the heavier ones shed armour plates as they weaken
+    if (f.type !== 'boss' && f.type !== 'turret' && f.type !== 'hauler') { f.vx += kx * 3.4; f.vz += kz * 3.4; }
+    else if (f.type === 'hauler' && !f.mini) { f.vx += kx * 0.6; f.vz += kz * 0.6; }
+    if (f.type !== 'boss' && (f.type === 'hauler' || f.type === 'turret' || f.type === 'picket' || f.champion) && f.hp > 0) {
+      const k = f.hp / f.maxHp, want = k < 0.25 ? 3 : k < 0.5 ? 2 : k < 0.75 ? 1 : 0;
+      while (f.plates < want) { f.plates++; this.plateOff(f, kx, kz); }
+    }
     if (f.hp <= 0) this.kill(f);
+  }
+
+  private plateOff(f: Foe, kx: number, kz: number) {
+    const parts = f.rig.parts.filter(m => !m.userData.ink);
+    for (let i = 0; i < 2; i++) { const part = parts[Math.floor(Math.random() * parts.length)]; if (part) this.fx.chunk(f.x - kx * f.r * 0.5, 1.1 + Math.random() * 0.8, f.z - kz * f.r * 0.5, (part.userData.base ?? part.material) as THREE.Material, f.type === 'hauler' ? 0.32 : 0.2); }
+    this.fx.sparksAt(f.x, 1.3, f.z, 8, 0xffc060, 6); audio.play('clank', 0.7, 0.75);
+    this.shake = Math.max(this.shake, 0.18);
   }
 
   private kill(f: Foe) {
     f.dead = true;
+    if (f.decoy) { this.fx.sparksAt(f.x, 1.5, f.z, 10, 0xffd060, 5); audio.play('pop', 0.6, 1.4); this.hitstop = Math.max(this.hitstop, 0.02); return; }
+    this.hitstop = Math.max(this.hitstop, f.type === 'hauler' || f.champion ? 0.085 : f.type === 'boss' ? 0.2 : 0.035);
+    if (f.mini) {
+      this.mini = null; this.ev.banner(f.mini.split(' · ')[0] + ' DOWN', ''); this.ev.radio(['That was the deck foreman. Nice work, courier.']);
+      this.drop(f.x + 1, f.z, pickPower()); this.drop(f.x - 1, f.z, 'hp');
+    }
     const d = DEFS[f.type];
     this.chain++; this.chainT = 3;
     this.score += d.score * (f.champion ? 3 : 1) * Math.min(10, this.chain);
@@ -938,6 +1134,11 @@ export class Game {
     this.amb2.mark(3, pr.x, pr.z, 1.8); this.amb2.mark(1, pr.x, pr.z, 2.2);
     audio.play('pop', 0.8, 0.8);
     this.fx.sparksAt(pr.x, 0.8, pr.z, 8, 0xd0a060, 5);
+    if (pr.kind === 'console') {
+      // idea 9: a shot-up console shorts out and arcs into the machines around it
+      audio.play('zap', 0.9, 0.7); this.fx.sparksAt(pr.x, 1, pr.z, 16, 0x9fe0ff, 7); this.fx.ring(pr.x, pr.z, 3.6, 0x9fe0ff, 0.4);
+      for (const f of this.foes) if (!f.dead && f.enter <= 0 && f.type !== 'boss' && Math.hypot(f.x - pr.x, f.z - pr.z) < 3.6 + f.r) { this.fx.bolt(pr.x, 1, pr.z, f.x, 1.1, f.z, 0xbfe8ff); f.stun = Math.max(f.stun, 1.6); this.damage(f, 30, 0, 0); }
+    }
     if (pr.kind === 'drum' && (pr as any).explosive) { this.fx.explode(pr.x, pr.z, 1.1); this.amb2.mark(0, pr.x, pr.z, 4); audio.play('boom'); this.shake = Math.max(this.shake, 0.6); setTimeout(() => this.blast(pr.x, pr.z, 3.6, 70), 30); }
     this.flowT = 0;
   }
@@ -1004,11 +1205,126 @@ export class Game {
       b.x += b.vx * dt * sk; b.z += b.vz * dt * sk; b.life -= dt * sk;
       if (b.life <= 0 || lv.blocksShot(b.x, b.z)) { if (b.life > 0) this.fx.sparksAt(b.x, 1, b.z, 2, b.col, 2); this.rounds.splice(i, 1); continue; }
       if (p.dead === 0 && Math.hypot(p.x - b.x, p.z - b.z) < 0.34 + b.r) {
-        if (p.roll > 0 || p.inv > 0) continue; // rolls pass through
+        if (p.roll > 0) { this.perfectDodge(b.x, b.z); continue; } // rolls pass through
+        if (p.inv > 0) continue;
         this.hurt(b.dmg, b.x - b.vx, b.z - b.vz);
         this.rounds.splice(i, 1);
       }
     }
+  }
+
+  // ------------------------------------------------------------------ 0.6.0 combat
+  /** A short word that floats up off the action (PERFECT, WEAK POINT, FINISHER...), not repeated too often. */
+  say(text: string, col = '#ffd060', x = this.p.x, z = this.p.z, gap = 0.7) {
+    if (this.time - (this.calloutLast[text] ?? -9) < gap) return;
+    this.calloutLast[text] = this.time;
+    if (this.callouts.length > 4) this.callouts.shift();
+    this.callouts.push({ text, col, x, z, t: 0.9 });
+  }
+  screenOf(x: number, y: number, z: number): [number, number] { return this.toScreen(x, y, z); }
+
+  /** Idea 3: a roll that slips an attack at the last moment slows the world and loads the next burst. */
+  private perfectDodge(fx: number, fz: number) {
+    const p = this.p;
+    if (p.dodged || this.time - this.lastDodge < 2.2) return;
+    p.dodged = true; this.lastDodge = this.time; p.focus = 1.6; this.slow = Math.max(this.slow, 0.45);
+    this.say('PERFECT DODGE', '#9fe8ff');
+    this.fx.ring(p.x, p.z, 2.4, 0x9fe8ff, 0.35); this.fx.sparksAt(fx, 1.1, fz, 6, 0xd8f4ff, 4);
+    audio.play('sting', 0.5, 1.4); audio.play('slip', 0.6, 1.2);
+    this.hfx.surgeT = Math.max(this.hfx.surgeT, 0.7);   // a short trail of afterimages
+  }
+
+  /** Idea 7: the nearest machine close enough to be struck with the stock (not the core). */
+  private meleeTarget(): Foe | null {
+    const p = this.p; let best: Foe | null = null, bd = 99;
+    for (const f of this.foes) {
+      if (f.dead || f.enter > 0 || f.type === 'boss' || f.decoy && f.hp <= 0) continue;
+      const d = Math.hypot(f.x - p.x, f.z - p.z) - f.r;
+      if (d < 1.15 && d < bd) { bd = d; best = f; }
+    }
+    return best;
+  }
+  private melee(f: Foe) {
+    const p = this.p;
+    const dx = f.x - p.x, dz = f.z - p.z, d = Math.hypot(dx, dz) || 1;
+    p.meleeYaw = Math.atan2(dx, dz); p.meleeT = MELEE_T; p.meleeCd = 0.5; p.fireCd = Math.max(p.fireCd, 0.2);
+    const sx = p.x + (dx / d) * 0.9, sz = p.z + (dz / d) * 0.9;
+    this.fx.ring(sx, sz, 1.1, 0xffffff, 0.14);
+    const finish = f.stun > 0 && f.hp <= f.maxHp * 0.35 && !f.mini;
+    if (finish) {
+      // finisher: the stunned machine is done; a little health and the Pulse comes back sooner
+      this.hitstop = Math.max(this.hitstop, 0.14); this.slow = Math.max(this.slow, 0.3); this.shake = Math.max(this.shake, 0.7);
+      this.say('FINISHER', '#ffd040', f.x, f.z, 0.2);
+      p.hp = Math.min(p.maxHp, p.hp + 8); p.pulseCd = Math.max(0, p.pulseCd - 2.5);
+      this.fx.sparksAt(f.x, 1.2, f.z, 18, 0xffd060, 8); this.fx.hit(f.x, 1.2, f.z, 0xffffff);
+      audio.play('slam', 0.8, 1.2);
+      this.damage(f, f.hp + 1, dx / d, dz / d);
+      return;
+    }
+    audio.play('slam', 0.45, 1.6); audio.play('clank', 0.6, 0.7);
+    this.fx.hit(f.x - (dx / d) * f.r * 0.6, 1.2, f.z - (dz / d) * f.r * 0.6, 0xffffff); this.fx.sparksAt(sx, 1.1, sz, 6, 0xffe0a0, 5);
+    this.shake = Math.max(this.shake, 0.3); this.hitstop = Math.max(this.hitstop, 0.05);
+    const heavy = f.type === 'hauler' || f.type === 'turret';
+    this.damage(f, 28 * (p.focus > 0 ? 1.6 : 1), dx / d, dz / d);
+    if (!heavy && !f.dead) { f.vx += (dx / d) * 9; f.vz += (dz / d) * 9; }
+    if (!f.dead) f.stun = Math.max(f.stun, heavy ? 0.25 : 0.7);
+  }
+
+  /** Idea 9: live cables laid across some fight rooms. They arc on a beat while the room is locked down. */
+  private layCables() {
+    const lv = this.level;
+    for (const r of lv.rooms) {
+      if (r.kind !== 'fight' && r.kind !== 'lift') continue;
+      if (lv.rand() > 0.55 + this.floor * 0.05) continue;
+      for (let tries = 0; tries < 12; tries++) {
+        const cz = r.z0 + 2 + Math.floor(lv.rand() * Math.max(1, r.h - 4));
+        const len = 4 + Math.floor(lv.rand() * 3);
+        const cx0 = r.x0 + 1 + Math.floor(lv.rand() * Math.max(1, r.w - len - 2));
+        let ok = true; for (let k = 0; k < len && ok; k++) if (lv.at(cx0 + k, cz) !== C.FLOOR) ok = false;
+        if (!ok) continue;
+        const x0 = cx0 * CELL + 0.3, x1 = (cx0 + len) * CELL - 0.3, z = (cz + 0.5) * CELL;
+        const g = new THREE.Group();
+        const cab = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, x1 - x0, 6), toon(0x1c2024, 0x000000)); cab.rotation.z = Math.PI / 2; cab.position.set((x0 + x1) / 2, 0.1, z); g.add(cab);
+        for (const ex of [x0, x1]) { const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 0.5), toon(0x3a4048, 0x000000)); box.position.set(ex, 0.18, z); g.add(box); const led = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.12), new THREE.MeshBasicMaterial({ color: 0xffa040 })); led.position.set(ex, 0.39, z); g.add(led); }
+        const glowM = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, 1.0), new THREE.MeshBasicMaterial({ color: 0x9fe0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+        glowM.rotation.x = -Math.PI / 2; glowM.position.set((x0 + x1) / 2, 0.08, z); g.add(glowM);
+        this.scene.add(g);
+        this.cables.push({ x0, x1, z, room: r, t: lv.rand() * CABLE_PERIOD, obj: g, glow: glowM, hit: new Set(), hitP: false });
+        break;
+      }
+    }
+  }
+  private updateCables(dt: number) {
+    const p = this.p;
+    for (const c of this.cables) {
+      const armed = this.waveRoom === c.room;
+      const gm = c.glow.material as THREE.MeshBasicMaterial;
+      if (!armed) { gm.opacity = 0; c.hit.clear(); c.hitP = false; continue; }
+      c.t = (c.t + dt) % CABLE_PERIOD;
+      const live = c.t > CABLE_PERIOD - CABLE_LIVE, warn = !live && c.t > CABLE_PERIOD - CABLE_LIVE - CABLE_WARN;
+      if (warn) this.warns.push({ kind: 'lane', x: c.x0, z: c.z, yaw: Math.PI / 2, len: c.x1 - c.x0, w: 1.4, k: 0.4 + 0.6 * (c.t - (CABLE_PERIOD - CABLE_LIVE - CABLE_WARN)) / CABLE_WARN, col: 0x7fd8ff });
+      gm.opacity = live ? 0.35 + Math.random() * 0.3 : 0;
+      if (!live) { c.hit.clear(); c.hitP = false; continue; }
+      if (Math.random() < dt * 14) { const a = c.x0 + Math.random() * (c.x1 - c.x0), b = Math.min(c.x1, a + 0.8 + Math.random() * 1.4); this.fx.bolt(a, 0.15, c.z + (Math.random() - 0.5) * 0.4, b, 0.25, c.z + (Math.random() - 0.5) * 0.4, 0xbfe8ff); }
+      if (Math.random() < dt * 5) audio.play('zap', 0.35, 0.8 + Math.random() * 0.4);
+      const onIt = (x: number, z: number, r: number) => x > c.x0 - r && x < c.x1 + r && Math.abs(z - c.z) < 0.55 + r;
+      if (!c.hitP && p.dead === 0 && onIt(p.x, p.z, 0.2)) { c.hitP = true; if (p.roll > 0) this.perfectDodge(p.x, c.z); else this.hurt(12, p.x, c.z); }
+      for (const f of this.foes) {
+        if (f.dead || f.enter > 0 || f.type === 'gull' || f.type === 'boss' || c.hit.has(f) || !onIt(f.x, f.z, f.r * 0.6)) continue;
+        c.hit.add(f); f.stun = Math.max(f.stun, 1.2); this.fx.bolt(f.x, 0.2, c.z, f.x, 1.4, f.z, 0xbfe8ff); this.damage(f, 26, 0, 0);
+        this.say('SHORTED', '#9fe0ff', f.x, f.z);
+      }
+    }
+  }
+
+  /** The heat gauge: a thin arc at his left side, with the cool-down band marked. */
+  private updateHeatArc() {
+    const p = this.p, u = (this.heatArc.material as THREE.ShaderMaterial).uniforms;
+    const show = (p.heat > 0.03 || p.hot > 0) && p.dead === 0;
+    this.heatArc.visible = show;
+    if (!show) return;
+    this.heatArc.position.set(p.x, 0.09, p.z);
+    u.uHeat.value = p.heat; u.uHot.value = p.hot > 0 ? 1 : 0; u.uT.value = this.time;
   }
 
   // ------------------------------------------------------------------ 0.5.2 flashes and the light on the courier
