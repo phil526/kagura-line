@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { C, CELL, type Level, type Prop } from '../world';
 import { glow, swatch } from './textures';
+import { buildPart, has } from './models';
+import { zoneDecor, type Decor } from './decor';
 
 class Builder {
   pos: number[] = []; nor: number[] = []; uv: number[] = []; col: number[] = []; idx: number[] = [];
@@ -48,17 +50,28 @@ export class LevelView {
   liftRing!: THREE.Mesh;
   liftGlow!: THREE.Mesh;
   lampSprites: THREE.Mesh[] = [];
+  glowParts: THREE.Mesh[] = [];
+  decor!: Decor;
   private mats: THREE.Material[] = [];
 
   constructor(public lv: Level) {
     const z = lv.zone.key, W = lv.W, H = lv.H;
-    const floorMat = (n: number) => this.m(new THREE.MeshPhongMaterial({ map: swatch(z, n), vertexColors: true, shininess: 60, specular: new THREE.Color(n === 3 ? 0x3a4a50 : 0x22262a) }));
+    const floorMat = (n: number) => this.m(new THREE.MeshPhongMaterial({ map: swatch(z, n), vertexColors: true, shininess: z === 'docks' ? 110 : 70, specular: new THREE.Color(z === 'docks' ? 0x4a5a66 : n === 3 ? 0x3a4a50 : 0x26292e) }));
     const wallMat = (n: number) => this.m(new THREE.MeshLambertMaterial({ map: swatch(z, n), vertexColors: true }));
     const floors = [new Builder(), new Builder(), new Builder()];
     const wallsA = new Builder(), wallsB = new Builder(), caps = new Builder(), blocks = new Builder(), blockTops = new Builder();
     const wallH = lv.zone.wallH, lowH = 0.55, FS = CELL * 2; // floor swatch spans 2x2 cells
     const solidish = (c: number) => c === C.WALL || c === C.VOID || c === C.PILLAR;
     const R = lv.rand;
+    // ---- baked bounce light: every lamp tints the floor and walls round it (worked out once, at load)
+    const allLamps = [...lv.rooms.flatMap(r => r.lamps), ...lv.corridorLamps];
+    const lampCols = allLamps.map(l => lv.zone.lamps[l.col]);
+    const bounce = (x: number, zz: number, y = 0): number[] => {
+      let r = 0, g = 0, b = 0;
+      allLamps.forEach((l, i) => { const d = Math.hypot(l.x - x, l.z - zz, (l.y - y) * 0.6); if (d < 9) { const k = (1 - d / 9) ** 2 * 0.75; r += lampCols[i][0] * k; g += lampCols[i][1] * k; b += lampCols[i][2] * k; } });
+      return [r, g, b];
+    };
+    const lit = (c: number[], x: number, zz: number, y = 0) => { const b = bounce(x, zz, y); return [c[0] * (0.82 + b[0]), c[1] * (0.82 + b[1]), c[2] * (0.82 + b[2])]; };
     // ---- floors, darker next to walls and cover (painted ambient occlusion)
     for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
       const c = lv.at(cx, cz);
@@ -74,12 +87,13 @@ export class LevelView {
       };
       void occ;
       const tint = 0.9 + R() * 0.14;
-      const cs = [corner(0, 1), corner(1, 1), corner(1, 0), corner(0, 0)].map(v => v.map(q => q * tint));
+      const cs = [[corner(0, 1), x0, z1], [corner(1, 1), x1, z1], [corner(1, 0), x1, z0], [corner(0, 0), x0, z0]].map(([v, x, zz]) => lit((v as number[]).map(q => q * tint), x as number, zz as number));
       const t = lv.floorTex[cz * W + cx] - 1;
       floors[t].quad([[x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0]], [0, 1, 0], [[x0 / FS, z1 / FS], [x1 / FS, z1 / FS], [x1 / FS, z0 / FS], [x0 / FS, z0 / FS]], cs);
     }
     // ---- walls: faces towards the floor; walls on the camera side of a room are kept low so they don't hide it
     const WS = 3.2;
+    const tallFaces: { cx: number; cz: number; x: number; z: number }[] = [];
     for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
       const c = lv.at(cx, cz);
       if (c !== C.WALL && c !== C.PILLAR) continue;
@@ -90,7 +104,8 @@ export class LevelView {
       const x0 = cx * CELL, x1 = x0 + CELL, z0 = cz * CELL, z1 = z0 + CELL;
       const b = (cx * 7 + cz * 13) % 5 === 0 ? wallsB : wallsA;
       const sh = 0.82 + ((cx * 31 + cz * 17) % 7) * 0.03;
-      if (open(below)) b.quad([[x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], [[x0 / WS, 0], [x1 / WS, 0], [x1 / WS, h / WS], [x0 / WS, h / WS]], [[0.55 * sh, 0.55 * sh, 0.55 * sh], [0.55 * sh, 0.55 * sh, 0.55 * sh], [sh, sh, sh], [sh, sh, sh]]);
+      if (open(below)) b.quad([[x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], [[x0 / WS, 0], [x1 / WS, 0], [x1 / WS, h / WS], [x0 / WS, h / WS]], [lit([0.55 * sh, 0.55 * sh, 0.55 * sh], x0, z1 + 1, 0.5), lit([0.55 * sh, 0.55 * sh, 0.55 * sh], x1, z1 + 1, 0.5), lit([sh, sh, sh], x1, z1 + 1, h), lit([sh, sh, sh], x0, z1 + 1, h)]);
+      if (open(below) && !camSide) tallFaces.push({ cx, cz, x: (x0 + x1) / 2, z: z1 });
       if (open(above)) b.quad([[x1, 0, z0], [x0, 0, z0], [x0, h, z0], [x1, h, z0]], [0, 0, -1], [[x1 / WS, 0], [x0 / WS, 0], [x0 / WS, h / WS], [x1 / WS, h / WS]], [[0.4, 0.4, 0.4], [0.4, 0.4, 0.4], [0.7, 0.7, 0.7], [0.7, 0.7, 0.7]]);
       if (open(lv.at(cx + 1, cz))) b.quad([[x1, 0, z1], [x1, 0, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], [[z1 / WS, 0], [z0 / WS, 0], [z0 / WS, h / WS], [z1 / WS, h / WS]], [[0.45 * sh, 0.45 * sh, 0.45 * sh], [0.45 * sh, 0.45 * sh, 0.45 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh]]);
       if (open(lv.at(cx - 1, cz))) b.quad([[x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0]], [-1, 0, 0], [[z0 / WS, 0], [z1 / WS, 0], [z1 / WS, h / WS], [z0 / WS, h / WS]], [[0.45 * sh, 0.45 * sh, 0.45 * sh], [0.45 * sh, 0.45 * sh, 0.45 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh], [0.85 * sh, 0.85 * sh, 0.85 * sh]]);
@@ -147,6 +162,7 @@ export class LevelView {
       this.liftGlow = pool(lv.lift.x, lv.lift.z, new THREE.Color(0.25, 1, 0.8), 5, 0.0);
       this.liftGlow.position.y = 0.14;
     }
+    this.decor = zoneDecor(this.group, lv, tallFaces, this.glowParts, m => this.m(m));
   }
 
   private m<T extends THREE.Material>(m: T): T { this.mats.push(m); return m; }
@@ -155,6 +171,26 @@ export class LevelView {
     const z = this.lv.zone.key;
     const g = new THREE.Group();
     g.position.set(p.x, 0, p.z);
+    // the Blender props (0.2.0), picked to suit the zone
+    const R = this.lv.rand;
+    const pick = (): string => {
+      if (p.kind === 'drum') { const red = R() < 0.7; (p as any).explosive = red; return red ? 'KLX_drumRed' : 'KLX_drumBlue'; }
+      if (p.kind === 'console') return 'KLX_console';
+      if (p.kind === 'long') return z === 'docks' ? (R() < 0.5 ? 'KLX_containerA' : 'KLX_containerB') : z === 'transit' ? 'KLX_benchRow' : 'KLX_rackRow';
+      if (p.kind === 'box') return z === 'docks' && R() < 0.5 ? 'KLX_cage' : 'KLX_box';
+      if (z === 'servers') return 'KLX_rack';
+      if (z === 'transit' && p.h > 1.4) return 'KLX_kiosk';
+      return p.h > 1.4 ? 'KLX_crateTall' : 'KLX_crate';
+    };
+    const name = pick();
+    const part = has(name) ? buildPart(name, { ink: 0.03 }) : null;
+    if (part) {
+      if (p.kind === 'long' && p.d > p.w) part.rotation.y = Math.PI / 2;
+      else if (p.kind !== 'long' && p.kind !== 'drum') part.rotation.y = p.rot;
+      part.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.ink) { m.castShadow = true; this.glowParts.push(m); } });
+      g.add(part);
+      return g;
+    }
     if (p.kind === 'long') {
       const sideMat = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 6, false) }));
       const endMat = this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 6, false), color: 0x9a9a9a }));
@@ -187,7 +223,8 @@ export class LevelView {
     return g;
   }
 
-  update(dt: number, t: number) {
+  update(dt: number, t: number, alarm = 0) {
+    this.decor.update(dt, t, alarm);
     this.lv.doors.forEach((d, i) => {
       d.t += ((d.open ? 1 : 0) - d.t) * Math.min(1, dt * 7);
       const v = this.doors[i];
@@ -208,7 +245,8 @@ export class LevelView {
   }
 
   dispose() {
-    this.group.traverse(o => { if ((o as THREE.Mesh).geometry) (o as THREE.Mesh).geometry.dispose(); });
+    // the Blender parts' geometry is shared between levels: only free what this level made itself
+    this.group.traverse(o => { const g = (o as THREE.Mesh).geometry; if (g && !g.userData.shared) g.dispose(); });
     for (const m of this.mats) m.dispose();
   }
 }

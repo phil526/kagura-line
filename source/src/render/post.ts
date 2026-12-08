@@ -5,7 +5,8 @@ const VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position
 const FS = `
 precision highp float;
 varying vec2 vUv;
-uniform sampler2D tScene;
+uniform sampler2D tScene, tBloom;
+uniform float uBloom;
 uniform float uTime, uGrain, uHurt, uSat;
 uniform vec3 uLift, uGain;
 uniform vec2 uRes;
@@ -21,6 +22,7 @@ void main(){
   c.g = texture2D(tScene, uv).g;
   c.b = texture2D(tScene, uv - off).b;
   c = max(c, 0.0);
+  c += texture2D(tBloom, uv).rgb * uBloom;
   c = c * (1.0 + c / 4.0) / (1.0 + c); // soft shoulder
   c = pow(c, vec3(1.0 / 2.2)); // linear -> screen
   // grade (in screen space)
@@ -37,6 +39,18 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 
+const BRIGHT = `
+precision highp float; varying vec2 vUv; uniform sampler2D tSrc; uniform float uThr;
+void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(uThr, uThr + 0.6, l), 1.0); }`;
+const BLUR = `
+precision highp float; varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uDir;
+void main(){
+  vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270;
+  c += texture2D(tSrc, vUv + uDir * 1.3846154).rgb * 0.3162162; c += texture2D(tSrc, vUv - uDir * 1.3846154).rgb * 0.3162162;
+  c += texture2D(tSrc, vUv + uDir * 3.2307692).rgb * 0.0702703; c += texture2D(tSrc, vUv - uDir * 3.2307692).rgb * 0.0702703;
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
 export class Post {
   target: THREE.WebGLRenderTarget;
   private mat: THREE.ShaderMaterial;
@@ -45,6 +59,14 @@ export class Post {
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   enabled = true;
   hurt = 0;
+  /** bloom on (high quality); strength 0..1 */
+  bloom = true;
+  bloomStrength = 0.55;
+  private bA: THREE.WebGLRenderTarget;
+  private bB: THREE.WebGLRenderTarget;
+  private bright: THREE.ShaderMaterial;
+  private blur: THREE.ShaderMaterial;
+  private black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 
   constructor(private renderer: THREE.WebGLRenderer) {
     this.target = new THREE.WebGLRenderTarget(4, 4, { samples: 4, type: THREE.HalfFloatType });
@@ -53,16 +75,43 @@ export class Post {
       vertexShader: VS, fragmentShader: FS, depthTest: false, depthWrite: false,
       uniforms: { tScene: { value: this.target.texture }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uHurt: { value: 0 }, uSat: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) } },
     });
+    const opt = { type: THREE.HalfFloatType, depthBuffer: false } as const;
+    this.bA = new THREE.WebGLRenderTarget(4, 4, opt);
+    this.bB = new THREE.WebGLRenderTarget(4, 4, opt);
+    this.black.needsUpdate = true;
+    this.mat.uniforms.tBloom = { value: this.black };
+    this.mat.uniforms.uBloom = { value: 0 };
+    this.bright = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: BRIGHT, depthTest: false, depthWrite: false, uniforms: { tSrc: { value: this.target.texture }, uThr: { value: 1.0 } } });
+    this.blur = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: BLUR, depthTest: false, depthWrite: false, uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } } });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
     this.quad.frustumCulled = false;
     this.sc.add(this.quad);
   }
-  setSize(w: number, h: number) { this.target.setSize(w, h); this.mat.uniforms.uRes.value.set(w, h); }
+  setSize(w: number, h: number) {
+    this.target.setSize(w, h); this.mat.uniforms.uRes.value.set(w, h);
+    const bw = Math.max(4, Math.floor(w / 4)), bh = Math.max(4, Math.floor(h / 4));
+    this.bA.setSize(bw, bh); this.bB.setSize(bw, bh);
+  }
+  private pass(m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget) {
+    this.quad.material = m; this.renderer.setRenderTarget(to); this.renderer.render(this.sc, this.cam);
+  }
   grade(lift: number[], gain: number[], sat: number) { this.mat.uniforms.uLift.value.set(lift[0], lift[1], lift[2]); this.mat.uniforms.uGain.value.set(gain[0], gain[1], gain[2]); this.mat.uniforms.uSat.value = sat; }
   render(scene: THREE.Scene, camera: THREE.Camera, t: number) {
     if (!this.enabled) { this.renderer.setRenderTarget(null); this.renderer.render(scene, camera); return; }
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(scene, camera);
+    if (this.bloom && this.bloomStrength > 0) {
+      const w = this.bA.width, h = this.bA.height;
+      this.pass(this.bright, this.bA);
+      for (let i = 0; i < 2; i++) {
+        const s = 1 + i * 1.5;
+        this.blur.uniforms.tSrc.value = this.bA.texture; this.blur.uniforms.uDir.value.set(s / w, 0); this.pass(this.blur, this.bB);
+        this.blur.uniforms.tSrc.value = this.bB.texture; this.blur.uniforms.uDir.value.set(0, s / h); this.pass(this.blur, this.bA);
+      }
+      this.mat.uniforms.tBloom.value = this.bA.texture;
+      this.mat.uniforms.uBloom.value = this.bloomStrength;
+    } else { this.mat.uniforms.tBloom.value = this.black; this.mat.uniforms.uBloom.value = 0; }
+    this.quad.material = this.mat;
     this.renderer.setRenderTarget(null);
     this.mat.uniforms.uTime.value = t;
     this.mat.uniforms.uHurt.value = this.hurt;

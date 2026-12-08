@@ -1,7 +1,8 @@
 // KAGURA LINE: boot, screens and the frame loop.
 import * as THREE from 'three';
 import './style.css';
-import titleImg from '../art/ui/title.jpg';
+import heroImg from '../art/ui/hero.jpg';
+import { TitleScreen } from './titlescreen';
 import { Input } from './input';
 import { Game } from './game';
 import { Hud, Menu, type MenuItem } from './ui';
@@ -11,15 +12,17 @@ import { audio, type SongName } from './audio/audio';
 import { ARCADE, XBOX, claimController, goToArcade } from './platform';
 import { TOTAL_FLOORS, zoneOf } from './zones';
 import { skinButtons } from './buttons';
+import { loadModels, modelErrors } from './render/models';
+import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
 // ------------------------------------------------------------------ settings and save
-interface Save { best: number; reached: number; dpad: boolean; quality: 'high' | 'low'; sfx: number; mus: number }
+interface Save { best: number; reached: number; dpad: boolean; quality: 'high' | 'low'; sfx: number; mus: number; bestFloor: number; seenIntro: boolean }
 const SAVE_KEY = 'kaguraline.v1';
-const save: Save = { best: 0, reached: 0, dpad: false, quality: XBOX ? 'low' : 'high', sfx: 8, mus: 6 };
+const save: Save = { best: 0, reached: 0, dpad: false, quality: XBOX ? 'low' : 'high', sfx: 8, mus: 6, bestFloor: 0, seenIntro: false };
 try { Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch { /* fresh */ }
 const store = () => { if (qs.has('nosave')) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ } };
 
@@ -27,10 +30,13 @@ const store = () => { if (qs.has('nosave')) return; try { localStorage.setItem(S
 const canvas = $('game') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 setAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
 const post = new Post(renderer);
+const title = new TitleScreen(renderer);
+document.documentElement.style.setProperty('--head', `url(${heroImg})`);
 const camera = new THREE.PerspectiveCamera(36, 16 / 9, 1, 120);
-const CAM = new THREE.Vector3(0, 18, 10.5);
+const CAM = new THREE.Vector3(0, 15.5, 9.2);
 let pixelScale = 1;
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -86,7 +92,7 @@ function startRun(floor: number) {
   newGame();
   game.startFloor(floor);
   post.grade(game.zone.grade.lift, game.zone.grade.gain, game.zone.grade.sat);
-  menu.hide(); $('title').classList.remove('on'); hud.show(true);
+  menu.hide(); $('title').classList.remove('on'); title.hide(); hud.show(true);
   document.body.classList.add('playing');
   screen = 'play';
   music(zoneSong());
@@ -101,18 +107,42 @@ const options = (back: () => void): MenuItem[] => [
   { label: 'BACK', act: back },
 ];
 function vol() { audio.setVol(save.sfx / 10, save.mus / 10); store(); }
-function applyQuality() { post.enabled = save.quality === 'high'; resize(); }
+function applyQuality() { post.enabled = save.quality === 'high'; renderer.shadowMap.enabled = save.quality === 'high'; resize(); }
 
 function showTitle() {
   screen = 'title';
   hud.show(false); document.body.classList.remove('playing');
   $('title').classList.add('on');
+  title.showMenu();
   music('title');
   const items: MenuItem[] = [{ label: 'NEW CLIMB', act: () => startRun(0) }];
   if (save.reached > 0) items.push({ label: `CONTINUE · FLOOR ${save.reached + 1}`, act: () => startRun(save.reached) });
-  items.push({ label: 'HOW TO PLAY', act: showHelp }, { label: 'OPTIONS', act: () => menu.show('OPTIONS', '', options(showTitle), 'title') });
+  items.push({ label: 'HOW TO PLAY', act: showHelp }, { label: 'OPTIONS', act: () => menu.show('OPTIONS', '', options(showTitle), 'title') }, { label: 'WATCH INTRO', act: playIntro });
   if (ARCADE) items.push({ label: 'BACK TO ARCADE', act: goToArcade });
   menu.show('', save.best ? `BEST ${save.best}` : '', items, 'title');
+}
+function bestLine() {
+  return save.bestFloor || save.best ? `BEST FLOOR <b>${save.bestFloor}/${TOTAL_FLOORS}</b> · BEST SCORE <b>${String(save.best).padStart(7, '0')}</b>` : 'THE TETHER HAS BEEN DARK FOR THIRTY DAYS';
+}
+/** The opening cinematic, then PRESS START. */
+function playIntro() {
+  screen = 'title'; menu.hide(); hud.show(false); document.body.classList.remove('playing');
+  $('title').classList.add('on');
+  music(null);
+  title.startIntro();
+}
+function showPress() {
+  screen = 'title'; menu.hide(); hud.show(false); document.body.classList.remove('playing');
+  $('title').classList.add('on');
+  if (!save.seenIntro) { save.seenIntro = true; store(); }
+  title.showPress(bestLine());
+  music('title');
+}
+title.onPress = showPress;
+function titleInput(m: { confirm: boolean; pause: boolean; back: boolean }) {
+  if (title.phase === 'intro') { if (m.confirm || m.pause || m.back) title.skip(); return; }
+  if (title.phase === 'press') { if (m.confirm || m.pause) { audio.unlock(); audio.play('chime'); showTitle(); } return; }
+  menu.input(m as any, menu.el.querySelector('.mtitle')?.textContent ? showTitle : undefined);
 }
 function showHelp() {
   const pad = input.padUsed || XBOX, touch = input.touchDevice;
@@ -137,17 +167,20 @@ function pause() {
 }
 function resume() { menu.hide(); screen = 'play'; audio.duck(false); }
 function showDead() {
-  save.best = Math.max(save.best, game.score); store();
+  save.best = Math.max(save.best, game.score); save.bestFloor = Math.max(save.bestFloor, game.floor + 1); store();
   music(null);
-  menu.show('SIGNAL LOST', `FLOOR ${game.floor + 1} · SCORE ${game.score}`, [
+  menu.show(DEATH_TITLE, `${DEATH_SUB}<br>FLOOR ${game.floor + 1} · SCORE ${game.score}`, [
     { label: 'RETRY FLOOR', act: () => startRun(game.floor) },
     { label: 'QUIT TO TITLE', act: showTitle },
   ]);
 }
 function showWon() {
-  save.best = Math.max(save.best, game.score); save.reached = 0; store();
+  save.best = Math.max(save.best, game.score); save.bestFloor = TOTAL_FLOORS; save.reached = 0; store();
   music('end');
-  menu.show('THE TETHER IS QUIET', `The Warden Core is dark. The Kagura Line is ours.<br>SCORE ${game.score}`, [{ label: 'TITLE', act: showTitle }]);
+  // the twist: the case opens, and the courier chooses
+  menu.show('THE CASE OPENS', `${ENDING_REVEAL.join('<br><br>')}<br><br>SCORE ${game.score}`, ENDING_CHOICES.map(c => ({
+    label: c.label, act: () => menu.show(c.label === ENDING_CHOICES[0].label ? 'THE LINE WAKES' : 'CONTRACT COMPLETE', c.text, [{ label: 'TITLE', act: showTitle }]),
+  })));
 }
 
 // ------------------------------------------------------------------ Xbox help
@@ -172,7 +205,7 @@ function frame(now: number) {
   if (m.confirm || m.pause) audio.unlock();
   audio.update();
   xboxHelp();
-  if (screen === 'title') { menu.input(m, menu.el.querySelector('.mtitle')?.textContent ? showTitle : undefined); renderTitle(now); return; }
+  if (screen === 'title') { titleInput(m); title.update(dt); return; }
   if (screen === 'pause' || screen === 'dead' || screen === 'won') { menu.input(m, screen === 'pause' ? resume : undefined); }
   if (screen === 'play' && (m.pause || (m.back && !menu.open))) { pause(); }
   const inp = input.poll();
@@ -213,15 +246,11 @@ function frame(now: number) {
 }
 const camTarget = new THREE.Vector3();
 
-// The title shows the painted key art; a slow pan behind the logo.
-function renderTitle(now: number) {
-  const t = now / 1000;
-  ($('titleart') as HTMLElement).style.transform = `scale(1.08) translate(${Math.sin(t * 0.07) * 1.2}%, ${Math.cos(t * 0.05) * 0.8}%)`;
-}
 
 // ------------------------------------------------------------------ start
-function boot() {
-  ($('titleart') as HTMLImageElement).src = titleImg;
+async function boot() {
+  await loadModels();
+  if (modelErrors.length) console.warn('models:', modelErrors);
   $('ver').textContent = `v${VERSION}`;
   claimController();
   applyQuality();
@@ -234,9 +263,12 @@ function boot() {
   window.addEventListener('popstate', () => { if (screen === 'play') pause(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && screen === 'play') pause(); });
   $('loading').remove();
+  // taps and clicks skip the intro and get past PRESS START
+  $('title').addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('.mitem')) return; audio.unlock(); titleInput({ confirm: true, pause: false, back: false }); });
   if (qs.has('autostart')) startRun(Number(qs.get('floor') || 0));
-  else showTitle();
+  else if (qs.has('nointro') || (save.seenIntro && !qs.has('intro'))) showPress();
+  else playIntro();
   requestAnimationFrame(frame);
-  (window as any).__kl = { get game() { return game; }, startRun, input, save };
+  (window as any).__kl = { get game() { return game; }, startRun, input, save, title, showPress, playIntro };
 }
-try { boot(); } catch (e) { const l = document.getElementById('loading'); if (l) l.textContent = 'Could not start: ' + (e as Error).message; throw e; }
+boot().catch(e => { const l = document.getElementById('loading'); if (l) l.textContent = 'Could not start: ' + (e as Error).message; throw e; });

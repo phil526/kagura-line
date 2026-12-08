@@ -18,7 +18,7 @@ function star(): THREE.Texture {
   return starTex;
 }
 
-class QuadPool {
+export class QuadPool {
   mesh: THREE.InstancedMesh;
   n = 0; max: number;
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private s = new THREE.Vector3(); private p = new THREE.Vector3(); private c = new THREE.Color();
@@ -73,7 +73,7 @@ export class Fx {
     this.stars = new QuadPool(scene, star(), 120, false);
     this.smoke = new QuadPool(scene, glow(), 200, false, false);
     (this.smoke.mesh.material as THREE.MeshBasicMaterial).opacity = 0.55;
-    this.flatGlow = new QuadPool(scene, glow(), 200, true);
+    this.flatGlow = new QuadPool(scene, glow(), 1200, true);
     this.flashLight = new THREE.PointLight(0xffd080, 0, 9, 2); scene.add(this.flashLight);
     this.boomLight = new THREE.PointLight(0xff8030, 0, 16, 2); scene.add(this.boomLight);
   }
@@ -107,6 +107,10 @@ export class Fx {
     }
     this.sparksAt(x, 1, z, Math.round(12 * size), 0xffc060, 9 * size);
   }
+  /** A puff of dark smoke (damaged machines, a hurt hero). */
+  puff(x: number, y: number, z: number, size = 0.6) {
+    this.list.push({ x, y, z, vx: (Math.random() - 0.5) * 0.6, vy: 1.2 + Math.random() * 0.8, vz: (Math.random() - 0.5) * 0.6, life: 1 + Math.random() * 0.5, max: 1.5, size, col: new THREE.Color(0x202024), kind: 'smoke', rot: Math.random() * 3, grav: -0.3 });
+  }
   /** Lumps of a broken part flying off (uses the part's own material). */
   chunk(x: number, y: number, z: number, mat: THREE.Material, s = 0.25) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat);
@@ -127,8 +131,8 @@ export class Fx {
   draw(dt: number, cam: THREE.Camera, foeRounds: { x: number; z: number; r: number; col: number }[], myRounds: { x: number; z: number; vx: number; vz: number; col: number; big: boolean }[], spawns: { x: number; z: number; k: number; col: number }[]) {
     this.camQ.copy(cam.quaternion);
     this.orbs.begin(); this.orbCores.begin(); this.tracers.begin(); this.sparks.begin(); this.stars.begin(); this.smoke.begin(); this.flatGlow.begin();
-    for (const b of foeRounds) { this.orbs.add(b.x, 1.0, b.z, b.r * 4.2, b.r * 4.2, 0, b.col, 0.9); this.orbCores.add(b.x, 1.01, b.z, b.r * 2.1, b.r * 2.1, 0, 0xffffff, 0.95); }
-    for (const b of myRounds) { const a = Math.atan2(b.vx, b.vz); this.tracers.add(b.x, 1.15, b.z, b.big ? 0.5 : 0.32, b.big ? 1.8 : 1.4, a, b.col, 1.2); }
+    for (const b of foeRounds) { this.orbs.add(b.x, 1.0, b.z, b.r * 4.2, b.r * 4.2, 0, b.col, 0.9); this.orbCores.add(b.x, 1.01, b.z, b.r * 2.1, b.r * 2.1, 0, 0xffffff, 0.95); this.flatGlow.add(b.x, 0.05, b.z, 2.2, 2.2, 0, b.col, 0.22); }
+    for (const b of myRounds) { const a = Math.atan2(b.vx, b.vz); this.tracers.add(b.x, 1.15, b.z, b.big ? 0.5 : 0.32, b.big ? 1.8 : 1.4, a, b.col, 1.2); this.flatGlow.add(b.x, 0.05, b.z, 1.6, 2.6, a, b.col, 0.2); }
     for (const s of spawns) this.flatGlow.add(s.x, 0.1, s.z, 2.6 + s.k * 1.5, 2.6 + s.k * 1.5, s.k * 4, s.col, 0.5 + 0.5 * Math.sin(s.k * 30));
     for (let i = this.list.length - 1; i >= 0; i--) {
       const p = this.list[i];
@@ -156,7 +160,7 @@ export class Fx {
       (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, b.life / 0.18);
       if (b.life <= 0) { this.scene.remove(b.line); b.line.geometry.dispose(); (b.line.material as THREE.Material).dispose(); this.bolts.splice(i, 1); }
     }
-    this.flashK = Math.max(0, this.flashK - dt * 18); this.flashLight.intensity = this.flashK * 6;
+    this.flashK = Math.max(0, this.flashK - dt * 18); this.flashLight.intensity = this.flashK * 14;
     this.boomK = Math.max(0, this.boomK - dt * 3); this.boomLight.intensity = this.boomK * 30;
   }
 

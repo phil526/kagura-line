@@ -1,7 +1,11 @@
+import { POWERS } from './powers';
 // HUD, radio, banners and menus (DOM over the canvas). Menus work by mouse, touch, keys and pad.
 import heroImg from '../art/ui/hero.jpg';
 import opImg from '../art/ui/operator.jpg';
 import { audio } from './audio/audio';
+import { SISTER } from './story';
+const faces = import.meta.glob('../art/ui/{aoi,warden}.jpg', { eager: true, import: 'default', query: '?url' }) as Record<string, string>;
+const face = (n: string) => faces[`../art/ui/${n}.jpg`] || '';
 import type { Game } from './game';
 import { CELL, C } from './world';
 import { TOTAL_FLOORS, zoneOf } from './zones';
@@ -24,9 +28,16 @@ export class Hud {
   private nextLine() {
     const l = this.radioQ.shift();
     if (!l) { this.radioText = ''; $('radio').classList.remove('on'); return; }
-    this.radioText = l; this.radioShown = 0; this.radioT = 2.2 + l.length * 0.045;
-    $('radio').classList.add('on');
-    audio.play('tick', 0.6, 0.7);
+    const m = /^@(op|aoi|warden) /.exec(l);
+    const who = m ? m[1] : 'op';
+    const text = m ? l.slice(m[0].length) : l;
+    this.radioText = text; this.radioShown = 0; this.radioT = 2.2 + text.length * 0.045;
+    const r = $('radio');
+    r.classList.remove('op', 'aoi', 'warden'); r.classList.add('on', who);
+    ($('radioname') as HTMLElement).textContent = who === 'op' ? 'DISPATCH' : who === 'aoi' ? `${SISTER} · RECORDING` : `${SISTER}?`;
+    const img = who === 'op' ? opImg : face(who) || face('aoi') || opImg;
+    const fi = $('radioface') as HTMLImageElement; if (fi.src !== img) fi.src = img;
+    audio.play(who === 'op' ? 'tick' : 'static', 0.6, who === 'warden' ? 0.6 : 0.7);
   }
   banner(text: string, sub = '') {
     $('banner').innerHTML = `<b>${text}</b>${sub ? `<i>${sub}</i>` : ''}`;
@@ -42,7 +53,7 @@ export class Hud {
     ($('hpbar') as HTMLElement).style.width = `${(p.hp / p.maxHp) * 100}%`;
     $('hpnum').textContent = String(Math.ceil(p.hp));
     $('hpbar').classList.toggle('low', p.hp < 30);
-    ($('pulsebar') as HTMLElement).style.width = `${(1 - p.pulseCd / 7) * 100}%`;
+    ($('pulsebar') as HTMLElement).style.width = `${(1 - p.pulseCd / p.pulseMax) * 100}%`;
     $('pulse').classList.toggle('ready', p.pulseCd <= 0);
     ($('surgebar') as HTMLElement).style.width = `${p.surge}%`;
     $('surge').classList.toggle('ready', p.surge >= 100);
@@ -50,8 +61,15 @@ export class Hud {
     $('chain').innerHTML = `×${g.chain}<i>CHAIN</i>`;
     $('status').textContent = g.status || (g.level.lift.active ? 'LIFT READY · STEP ON THE PAD' : '');
     $('status').style.opacity = $('status').textContent ? '1' : '0';
-    $('power').style.opacity = p.power ? '1' : '0';
-    if (p.power) $('power').innerHTML = `${p.power === 'rapid' ? 'RAPID FIRE' : p.power === 'spread' ? 'SPREAD SHOT' : 'PIERCE ROUNDS'}<i>${Math.ceil(p.powerT)}s</i>`;
+    const tags: string[] = [];
+    const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+    if (p.power) tags.push(`<em style="--c:${hex(POWERS[p.power].col)}">${POWERS[p.power].name}${p.power === 'rail' ? ` <u style="width:${Math.min(1, p.rail / 0.7) * 3}em"></u>` : ''}<i>${Math.ceil(p.powerT)}s</i></em>`);
+    for (const k of ['drone', 'slip', 'overclock', 'magnet', 'echo'] as const) if (p[k] > 0) tags.push(`<em style="--c:${hex(POWERS[k].col)}">${POWERS[k].name}<i>${Math.ceil(p[k])}s</i></em>`);
+    if (p.shield > 0) tags.push(`<em style="--c:${hex(POWERS.shield.col)}">SHIELD<i>${'◆'.repeat(p.shield)}</i></em>`);
+    const html = tags.join('');
+    $('power').style.opacity = html ? '1' : '0';
+    if (html && $('power').innerHTML !== html) $('power').innerHTML = html;
+    document.body.classList.toggle('slip', p.slip > 0);
     const b = g.boss;
     $('bossbar').style.opacity = b && !b.dead ? '1' : '0';
     if (b) ($('bossfill') as HTMLElement).style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`;
