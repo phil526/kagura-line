@@ -76,7 +76,7 @@ export class CourierModel {
   /** The carbine (moved onto the model's right hand) and where the stand-in would hold it. */
   gun: THREE.Object3D | null = null; gunRef: THREE.Object3D | null = null;
   /** 0.8.3: courier antenna + pack lamp, placed on his back each frame (not on see-through copies) */
-  extras: THREE.Group | null = null; private packKey = 'spine2';
+  extras: THREE.Group | null = null; private packKey = 'spine2'; private restSide = 1;
 
   private bones: THREE.Bone[] = [];
   private parent: number[] = [];
@@ -149,6 +149,7 @@ export class CourierModel {
     scene.position.y -= floor * HIP_Y / hipRaw;
     this.setPrefix(order[0]); this.fk();
     this.ankleH = (P('lFoot').y + P('rFoot').y) / 2;
+    this.restSide = P('lThigh').x;
     for (const k of Object.keys(this.idx)) this.restRot[k] = this.rot[this.idx[k]].clone();
     // 0.8.3 (Philip picked idea 4): a slightly bigger head and hair, and an antenna + lamp on his pack, so his
     // shape reads from the steep top-down camera
@@ -251,7 +252,12 @@ export class CourierModel {
     // legs: ankles where the stand-in's are, knees bending its way
     this.fwd.set(0, 0, 1).applyQuaternion(this.qBody);
     const shinLen = HIP_Y - THIGH - this.ankleH;
-    for (const [leg, shin, a, b, c] of [[r.legL, r.shinL, 'lThigh', 'lShin', 'lFoot'], [r.legR, r.shinR, 'rThigh', 'rShin', 'rFoot']] as const) {
+    // 0.8.4 (Philip: "the legs of the model have come out twisted"): pair each model leg with the stand-in leg on the
+    // SAME side. The stand-in's legL sits on the model's right, so the feet used to swap over and the legs crossed.
+    const swap = Math.sign(this.at(r.legL, R, 0, 0, 0, v1).x) !== Math.sign(this.restSide);
+    const legs = [[r.legL, r.shinL, 'lThigh', 'lShin', 'lFoot'], [r.legR, r.shinR, 'rThigh', 'rShin', 'rFoot']] as const;
+    for (const [i, [, , a, b, c]] of legs.entries()) {
+      const [leg, shin] = legs[swap ? 1 - i : i];
       this.at(leg, R, 0, 0, 0, this.tA); this.at(shin, R, 0, 0, 0, this.tB); this.at(shin, R, 0, -shinLen, 0, this.tC);
       this.pole.copy(this.tB).sub(v1.copy(this.tA).add(this.tC).multiplyScalar(0.5)).addScaledVector(this.fwd, 0.04);
       this.reach(a, b, c, this.tC, this.pole);
