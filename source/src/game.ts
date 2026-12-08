@@ -15,6 +15,8 @@ import { blob, glow as glowTex } from './render/textures';
 import { audio } from './audio/audio';
 import { DEATH_RADIO, FLOOR_RADIO } from './story';
 import { POWERS, pickPower, type PowerKind, type WeaponPower } from './powers';
+/** 0.8.3 (Philip picked idea 4: a bigger, more heroic shape from above): was 1.25. */
+const HERO_SCALE = 1.5;
 const _v = new THREE.Vector3(), _m = new THREE.Vector3();
 
 export type FoeType = 'gull' | 'crawler' | 'picket' | 'hauler' | 'turret' | 'boss';
@@ -137,7 +139,7 @@ export class Game {
     for (let i = 0; i < nLights; i++) { const l = new THREE.PointLight(0xffffff, 0, 15, 1.6); this.scene.add(l); this.lights.push(l); }
     // 0.5.2 (idea 10): muzzle flashes and explosions throw real light for a moment (one shared light on Low)
     for (let i = 0; i < (quality === 'high' ? 2 : 1); i++) { const l = new THREE.PointLight(0xffa050, 0, 8, 1.4); this.scene.add(l); this.flashLights.push({ l, t: 0, life: 1, i: 0 }); }
-    this.hero = makeHero(); this.hero.root.scale.setScalar(1.25); this.scene.add(this.hero.root);
+    this.hero = makeHero(); this.hero.root.scale.setScalar(HERO_SCALE); this.scene.add(this.hero.root);
     this.heroShadow = this.shadow(1.6);
     this.heroContact = this.shadow(0.95); this.heroContact.position.y = 0.045;   // 0.5.1: dark core right under the boots
     this.hfx = new HeroFx(this.scene, this.hero);
@@ -255,7 +257,7 @@ export class Game {
     if (p.dead === 0 && p.hp < p.maxHp * 0.3 && Math.random() < dt * 6) { this.fx.sparksAt(p.x, 1.4, p.z, 2, 0xffa040, 3); if (Math.random() < 0.4) this.fx.puff(p.x, 1.6, p.z, 0.5); }
     this.updateFlashes(dt);
     this.stageHero();
-    heroFx.rim.value = this.alarm * 0.35 + 0.45 + (this.hfx.surgeT > 0 ? 1.2 : 0) + (p.hp < p.maxHp * 0.3 ? Math.max(0, Math.sin(this.time * 9)) * 0.6 : 0);
+    heroFx.rim.value = this.alarm * 0.25 + 0.32 + (this.hfx.surgeT > 0 ? 1.2 : 0) + (p.hp < p.maxHp * 0.3 ? Math.max(0, Math.sin(this.time * 9)) * 0.6 : 0);
   }
   lampK = 1;
 
@@ -523,7 +525,7 @@ export class Game {
   private dropEcho(x: number, z: number) {
     const ghost = makeHero(new THREE.MeshBasicMaterial({ color: 0xc8e8ff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
     poseBiped(ghost, this.time, 6, this.p.aimYaw, this.p.moveYaw, {});
-    ghost.root.position.set(x, 0, z); ghost.root.scale.setScalar(1.25);
+    ghost.root.position.set(x, 0, z); ghost.root.scale.setScalar(HERO_SCALE);
     this.scene.add(ghost.root);
     this.echoes.push({ x, z, t: 0.5, obj: ghost.root });
   }

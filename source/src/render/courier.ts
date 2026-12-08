@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Rig } from './toon';
+import { glow } from './textures';
 
 const WANTED: Record<string, RegExp> = {
   hips: /^(hips|pelvis)$/i,
@@ -28,6 +29,26 @@ const _s = new THREE.Vector3();
 
 /** Stand-in measurements (toon.ts makeHero): hip joints 0.86 up, knees 0.42 below them, hands 0.3 down the forearm. */
 const HIP_Y = 0.86, THIGH = 0.42, FORE_HAND = 0.3;
+const HEAD_K = 1.14;                                  // 0.8.3: head + hair scale
+const PACK_AT = new THREE.Vector3(0.07, 0.12, -0.2);  // 0.8.3: antenna base from the upper spine, torso space
+
+/** A thin whip antenna leaning back with a cyan tip, and a small cyan courier lamp beside it. */
+function makeExtras(): THREE.Group {
+  const g = new THREE.Group();
+  const dark = new THREE.MeshToonMaterial({ color: 0x24272d });
+  const cyan = new THREE.MeshBasicMaterial({ color: 0x8ff4ff });
+  const pivot = new THREE.Group(); pivot.rotation.x = -0.32; pivot.rotation.z = -0.1; g.add(pivot);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.013, 0.55, 6), dark); mast.position.y = 0.275; pivot.add(mast);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.05, 8), dark); pivot.add(base);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), cyan); tip.position.y = 0.56; pivot.add(tip);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow(), color: 0x60e8ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+  halo.scale.setScalar(0.16); tip.add(halo);
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.05, 0.06), dark); lamp.position.set(-0.12, -0.02, 0.0); g.add(lamp);
+  const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.055, 0.032), cyan); lens.position.set(0, 0, -0.031); lens.rotation.y = Math.PI; lamp.add(lens);
+  const lg = new THREE.Sprite(halo.material); lg.scale.setScalar(0.2); lg.position.z = -0.05; lamp.add(lg);
+  g.traverse(o => { o.frustumCulled = false; });
+  return g;
+}
 
 /** Where the key light travels (down and away), for the flat shadow. */
 export const flatFx = { light: { value: new THREE.Vector3(0.35, -1, -0.45).normalize() } };
@@ -54,6 +75,8 @@ export class CourierModel {
   debug: Record<string, number> = {};
   /** The carbine (moved onto the model's right hand) and where the stand-in would hold it. */
   gun: THREE.Object3D | null = null; gunRef: THREE.Object3D | null = null;
+  /** 0.8.3: courier antenna + pack lamp, placed on his back each frame (not on see-through copies) */
+  extras: THREE.Group | null = null; private packKey = 'spine2';
 
   private bones: THREE.Bone[] = [];
   private parent: number[] = [];
@@ -127,6 +150,11 @@ export class CourierModel {
     this.setPrefix(order[0]); this.fk();
     this.ankleH = (P('lFoot').y + P('rFoot').y) / 2;
     for (const k of Object.keys(this.idx)) this.restRot[k] = this.rot[this.idx[k]].clone();
+    // 0.8.3 (Philip picked idea 4): a slightly bigger head and hair, and an antenna + lamp on his pack, so his
+    // shape reads from the steep top-down camera
+    if (this.idx.head !== undefined) { this.bones[this.idx.head].scale.setScalar(HEAD_K); this.fk(); }
+    this.packKey = ['spine2', 'spine1', 'spine'].find(k => this.idx[k] !== undefined) ?? 'hips';
+    if (ink > 0) { this.extras = makeExtras(); this.group.add(this.extras); }
   }
 
   private setPrefix(rootBone: THREE.Bone): void {
@@ -257,6 +285,10 @@ export class CourierModel {
       this.tC.set(0, -0.02, 0.3).applyQuaternion(this.gun.quaternion).add(this.gun.position);
       arm(r.armL, r.foreL, 'lUpper', 'lFore', 'lHand', -1, this.tC.clone());
     } else arm(r.armL, r.foreL, 'lUpper', 'lFore', 'lHand', -1, null);
+    if (this.extras) {
+      this.pos(this.packKey, this.extras.position).add(v1.copy(PACK_AT).applyQuaternion(this.qTorso));
+      this.extras.quaternion.copy(this.qTorso);
+    }
   }
 
   /**
