@@ -850,8 +850,86 @@ def render_groups(groups):
         bpy.ops.render.render(write_still=True)
 
 
+
+# ============================================================ 0.10.0: the ten heavy weapons, same frame as the carbine
+# (grip at the origin, barrel along +z, y up). The game swaps them into the courier's hand (HVY_<id>).
+HOT = mat('HotGlow', 0x7fe8ff, 2.2)
+def make_weapons():
+    out = []
+    grip = lambda z=0.02: box((0.06, 0.16, 0.07), (0, -0.1, z), GLOVE, r=rot3(-0.25, 0, 0))
+    # scattergun: pump shotgun, twin barrels, wooden pump
+    out.append(join('HVY_scatter', [
+        box((0.09, 0.12, 0.3), (0, 0, 0.08), GUNM, bevel=0.015), grip(),
+        box((0.07, 0.11, 0.22), (0, -0.02, -0.17), WOOD_D, bevel=0.02, r=rot3(0.18, 0, 0)),
+        cyl(0.03, 0.5, (-0.03, 0.03, 0.46), STEEL_W, axis='z', verts=10), cyl(0.03, 0.5, (0.03, 0.03, 0.46), STEEL_W, axis='z', verts=10),
+        cyl(0.045, 0.16, (0, -0.04, 0.4), WOOD_D, axis='z', verts=10),
+        box((0.1, 0.02, 0.03), (0, 0.035, 0.7), GUNM), box((0.02, 0.03, 0.2), (0, 0.075, 0.12), SIGHT)]))
+    # plasma cutter: blocky torch, hazard band, glowing nozzle, hose under the grip
+    out.append(join('HVY_cutter', [
+        box((0.12, 0.14, 0.34), (0, 0.01, 0.12), GUNM, bevel=0.02), grip(0.0),
+        box((0.125, 0.06, 0.08), (0, 0.02, 0.2), HAZ),
+        cyl(0.055, 0.12, (0, 0.02, 0.35), STEEL_W, axis='z', verts=12), cyl(0.04, 0.08, (0, 0.02, 0.44), BRASS, axis='z', verts=12, r2=0.028),
+        cyl(0.022, 0.04, (0, 0.02, 0.49), HOT, axis='z', verts=10),
+        limb((0, -0.18, -0.0), (0, -0.3, -0.18), 0.022, 0.022, CABLE), limb((0, -0.12, 0.12), (0, -0.2, 0.0), 0.02, 0.022, CABLE),
+        box((0.1, 0.06, 0.06), (0, 0.11, 0.1), STEEL_D)]))
+    # tether blade: hilt in the fist, straight blade, coiled cable from the pommel
+    tb = [cyl(0.03, 0.16, (0, 0, 0.0), GLOVE, axis='z', verts=8), box((0.16, 0.04, 0.04), (0, 0, 0.1), BRASS, bevel=0.01),
+          box((0.012, 0.075, 0.68), (0, 0, 0.46), METAL, bevel=0.004), box((0.006, 0.02, 0.64), (0, 0.035, 0.45), HOT),
+          cyl(0.026, 0.04, (0, 0, -0.1), BRASS, axis='z', verts=8)]
+    for i in range(5):
+        tb.append(torus(0.04, 0.008, (0, -0.02 - i * 0.02, -0.16 - i * 0.03), CABLE, axis='z', maj=12, mn=5))
+    out.append(join('HVY_blade', tb))
+    # EMP launcher: stubby grenade launcher with a drum and blue cells
+    out.append(join('HVY_emp', [
+        box((0.1, 0.12, 0.22), (0, 0, 0.06), GUNM, bevel=0.02), grip(),
+        cyl(0.09, 0.12, (0, -0.02, 0.16), STEEL_D, axis='z', verts=12), cyl(0.06, 0.3, (0, 0.03, 0.32), GUNM, axis='z', verts=12),
+        cyl(0.045, 0.02, (0, 0.03, 0.475), HOT, axis='z', verts=12),
+        box((0.03, 0.03, 0.06), (0.07, -0.02, 0.16), HOT), box((0.03, 0.03, 0.06), (-0.07, -0.02, 0.16), HOT),
+        box((0.08, 0.08, 0.16), (0, -0.01, -0.14), GUNM, bevel=0.02)]))
+    # arc caster: chunky gun, glass coil, three prongs
+    ac = [box((0.12, 0.14, 0.32), (0, 0.01, 0.1), GUNM, bevel=0.02), grip(),
+          box((0.125, 0.05, 0.07), (0, 0.04, 0.0), HAZ),
+          cyl(0.05, 0.16, (0, 0.03, 0.28), HOT, axis='z', verts=12), cyl(0.07, 0.04, (0, 0.03, 0.38), STEEL_W, axis='z', verts=12)]
+    for a in (0, 2.094, 4.189):
+        ac.append(box((0.02, 0.02, 0.12), (math.cos(a) * 0.05, 0.03 + math.sin(a) * 0.05, 0.45), METAL))
+    ac.append(box((0.08, 0.08, 0.14), (0, -0.01, -0.13), GUNM, bevel=0.02))
+    out.append(join('HVY_arc', ac))
+    # line rifle: long marksman rifle with a scope
+    out.append(join('HVY_line', [
+        box((0.07, 0.1, 0.5), (0, 0, 0.14), GUNM, bevel=0.012), grip(),
+        box((0.06, 0.1, 0.24), (0, -0.02, -0.2), GUNM, bevel=0.02, r=rot3(0.12, 0, 0)),
+        cyl(0.02, 0.44, (0, 0.02, 0.6), STEEL_W, axis='z', verts=8), cyl(0.032, 0.08, (0, 0.02, 0.84), GUNM, axis='z', verts=8),
+        cyl(0.03, 0.22, (0, 0.1, 0.14), STEEL_D, axis='z', verts=10), cyl(0.028, 0.012, (0, 0.1, 0.255), SIGHT, axis='z', verts=10),
+        box((0.05, 0.1, 0.06), (0, -0.1, 0.22), GUNM)]))
+    # twin sidearms: two pistols side by side
+    tw = []
+    for sx in (-0.09, 0.09):
+        tw += [box((0.05, 0.07, 0.26), (sx, 0.01, 0.1), STEEL_W, bevel=0.01), box((0.045, 0.13, 0.06), (sx, -0.07, 0.0), GLOVE, r=rot3(-0.2, 0, 0)),
+               box((0.046, 0.03, 0.05), (sx, -0.13, -0.02), BRASS), box((0.01, 0.015, 0.08), (sx, 0.05, 0.12), SIGHT)]
+    out.append(join('HVY_twin', tw))
+    # cable launcher: short wide tube on a pistol frame, hazard stripes
+    out.append(join('HVY_cable', [
+        box((0.08, 0.1, 0.18), (0, -0.01, 0.04), GUNM, bevel=0.015), grip(),
+        cyl(0.075, 0.38, (0, 0.05, 0.22), STEEL_W, axis='z', verts=14), cyl(0.085, 0.05, (0, 0.05, 0.41), GUNM, axis='z', verts=14),
+        cyl(0.077, 0.06, (0, 0.05, 0.12), HAZ, axis='z', verts=14), cyl(0.05, 0.02, (0, 0.05, 0.43), LED_A, axis='z', verts=12)]))
+    # grapple: pistol with a barrel spool and a three-claw hook on the front
+    gp = [box((0.08, 0.11, 0.26), (0, 0, 0.08), GUNM, bevel=0.015), grip(),
+          cyl(0.06, 0.08, (0, 0.0, 0.1), BRASS, axis='x', verts=12), cyl(0.025, 0.2, (0, 0.02, 0.3), STEEL_W, axis='z', verts=8),
+          cyl(0.03, 0.06, (0, 0.02, 0.42), METAL, axis='z', verts=8)]
+    for a in (0, 2.094, 4.189):
+        gp.append(limb((0, 0.02, 0.44), (math.cos(a) * 0.07, 0.02 + math.sin(a) * 0.07, 0.52), 0.012, 0.008, METAL, verts=6))
+    out.append(join('HVY_grapple', gp))
+    # mine dispenser: a gauntlet magazine holding three discs
+    mn = [box((0.1, 0.12, 0.3), (0, 0, 0.08), GUNM, bevel=0.02), grip()]
+    for i in range(3):
+        mn += [cyl(0.07, 0.035, (0, 0.1 + i * 0.04, 0.1), STEEL_D, verts=12), cyl(0.02, 0.012, (0, 0.12 + i * 0.04, 0.1), LED_A, verts=8)]
+    mn.append(box((0.07, 0.07, 0.08), (0, 0.0, 0.27), HAZ))
+    out.append(join('HVY_mines', mn))
+    return out
+
+
 cast = {'hero': make_hero(), 'crawler': make_crawler(), 'gull': make_gull(), 'picket': make_picket(),
-        'hauler': make_hauler(), 'turret': make_turret(), 'boss': make_boss()}
+        'hauler': make_hauler(), 'turret': make_turret(), 'boss': make_boss(), 'weapons': make_weapons()}
 # spread them out for the renders only after export (export keeps the authored positions)
 export('kl_cast.glb', [o for g in cast.values() for o in g])
 if RENDER:

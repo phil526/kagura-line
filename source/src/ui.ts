@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POWERS } from './powers';
 import { WEAPONS } from './weapons';
+import { xpNeed } from './stats';
 import { icon } from './icons';
 // HUD, radio, banners and menus (DOM over the canvas). Menus work by mouse, touch, keys and pad.
 import heroImg from '../art/ui/hero.jpg';
@@ -147,6 +148,8 @@ export class Hud {
     const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
     const wp = $('weapon');
     const buffs = (['drone', 'slip', 'overclock', 'magnet', 'echo'] as const).filter(k => p[k] > 0);
+    // 0.10.0: level, XP bar and unspent points
+    { const pr = g.prog; $('lvln').textContent = `LV ${pr.level}`; ($('xpbar') as HTMLElement).style.transform = `scaleX(${Math.min(1, pr.xp / xpNeed(pr.level)).toFixed(3)})`; $('pts').textContent = pr.points ? `+${pr.points}` : ''; $('lvl').classList.toggle('up', g.levelT > 0); if (g.levelT > 0) g.levelT -= dt; }
     // 0.9.0: credits under the score, and the heavy weapon row (ammo, swap key, lit when in hand)
     const cr = g.load.credits;
     if (cr !== this.credShown) { if (this.credShown >= 0 && cr > this.credShown) { const c = $('cred'); c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); } this.credShown = cr; $('cred').innerHTML = `<img src="${icon('w-credits')}" alt="">${cr} CR`; }

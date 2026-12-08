@@ -225,3 +225,21 @@ body.slip #game { filter: saturate(.55) hue-rotate(18deg) contrast(1.08); }
 #menu.shop .mlist { max-height: 60vh; overflow-y: auto; scrollbar-width: thin; }
 #cred img { width: 16px; height: 16px; vertical-align: -3px; margin-right: 5px; border-radius: 3px; }
 .crimg { width: 22px; height: 22px; vertical-align: -5px; margin-right: 6px; border-radius: 3px; }
+/* 0.10.0: level + XP bar under the credits */
+#lvl { display: flex; align-items: center; gap: 6px; margin-top: 3px; font: 11px var(--mono); }
+#lvl b { color: #e8f4f0; font-weight: normal; letter-spacing: 1px; min-width: 34px; }
+#lvl i { position: relative; flex: 1; width: 86px; height: 4px; background: rgba(255,255,255,.12); }
+#lvl u { position: absolute; inset: 0; background: var(--gold); transform-origin: left; text-decoration: none; box-shadow: 0 0 6px rgba(255,200,80,.5); }
+#lvl em { color: #0a1416; background: var(--gold); font-style: normal; padding: 0 3px; font-size: 10px; } #lvl em:empty { display: none; }
+#lvl.up b { color: var(--gold); animation: blink .2s infinite; }
+#menu.stats .mitem em { letter-spacing: 1px; }
+/* 0.10.0 (death idea 4): the courier's feed breaks up when he goes down */
+#signal { position: fixed; inset: 0; z-index: 14; pointer-events: none; opacity: 0; transition: opacity .8s; display: flex; align-items: center; justify-content: center;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,.05) 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,.65)); }
+#signal::before { content: ''; position: absolute; inset: -20%; background: repeating-radial-gradient(circle at 30% 40%, rgba(255,255,255,.09) 0 1px, transparent 1px 3px); animation: snow .12s steps(3) infinite; mix-blend-mode: screen; }
+#signal b { position: relative; font: 600 clamp(18px, 2.6vw, 30px) var(--mono); letter-spacing: .6em; color: #d8f4ec; text-shadow: 2px 0 #20e0ff, -2px 0 #ff6a40; animation: blink .5s steps(2) infinite; }
+body.signal #signal { opacity: 1; }
+body.signal #hud { animation: hudglitch .3s steps(2) infinite; filter: saturate(.3) contrast(1.2); }
+body.signal #menu.on ~ #signal b { display: none; }
+@keyframes snow { 0% { transform: translate(0,0); } 33% { transform: translate(-3%,2%); } 66% { transform: translate(2%,-3%); } }
+@keyframes hudglitch { 0% { transform: translateX(0); opacity: .9; } 50% { transform: translateX(3px); opacity: .6; } }

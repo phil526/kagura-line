@@ -240,6 +240,7 @@ export class Fx {
     this.list.push({ x: x + Math.sin(yaw) * off, y, z: z + Math.cos(yaw) * off, vx: 0, vy: 0, vz: 0, life: 0.055, max: 0.055, size, sx, col: new THREE.Color(0xffffff), kind: 'mflash', rot: yaw + Math.PI + (Math.random() - 0.5) * 0.25, grav: 0 });
     if (Math.random() < 0.22) this.list.push({ x: x + Math.sin(yaw) * 0.5, y, z: z + Math.cos(yaw) * 0.5, vx: Math.sin(yaw) * 0.8, vy: 0.7, vz: Math.cos(yaw) * 0.8, life: 0.4, max: 0.4, size: 0.2, col: new THREE.Color(0xc8ced4), kind: 'smoke', rot: Math.random() * 3, grav: -0.4 });
     const sh = this.shells[this.shellI++ % this.shells.length], side = yaw - Math.PI / 2;
+    sh.m.scale.setScalar(1); this.lastShell = sh.m;
     sh.m.position.set(x - Math.sin(yaw) * 0.35, y - 0.05, z - Math.cos(yaw) * 0.35); sh.m.rotation.set(0, yaw, 0); sh.m.visible = true;
     sh.vx = Math.sin(side) * (2.4 + Math.random()) - Math.sin(yaw) * 0.8; sh.vz = Math.cos(side) * (2.4 + Math.random()) - Math.cos(yaw) * 0.8; sh.vy = 2.5 + Math.random() * 1.5; sh.life = 1.2; sh.spin = 14 + Math.random() * 10;
   }
@@ -338,7 +339,13 @@ export class Fx {
     for (let i = 0; i <= n; i++) { const t = i / n; this.list.push({ x: ax + (bx - ax) * t, y: ay + (by - ay) * t, z: az + (bz - az) * t, vx: 0, vy: 0.2, vz: 0, life: life * 1.6, max: life * 1.6, size: 0.32, col: new THREE.Color(col), kind: 'glow', rot: 0, grav: 0 }); }
   }
   /** 0.9.0 (Tether Blade): a bright crescent swept round the hero, fading fast. */
-  slash(x: number, z: number, yaw: number, r: number, arc: number, col = 0xbff4ff) {
+  slash(x: number, z: number, yaw: number, r: number, arc: number, col = 0xbff4ff, anime = false) {
+    // 0.10.0 (VFX 5): the anime smear: a dark ink edge round the outside and a white-hot inner edge
+    if (anime) for (const [r0, r1, c, add, life] of [[r * 0.98, r * 1.1, 0x06070c, false, 0.12], [r * 0.82, r * 0.97, 0xffffff, true, 0.1]] as const) {
+      const gg = new THREE.RingGeometry(r0, r1, 28, 1, 0, arc); gg.rotateX(-Math.PI / 2);
+      const mm = new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, side: THREE.DoubleSide }));
+      mm.rotation.y = yaw - Math.PI / 2 - arc / 2; mm.position.set(x, add ? 1.02 : 0.98, z); this.scene.add(mm); this.slashes.push({ m: mm, life });
+    }
     const geo = new THREE.RingGeometry(r * 0.55, r, 28, 1, 0, arc); geo.rotateX(-Math.PI / 2);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     // RingGeometry sweeps from +x; turned so the arc is centred on the yaw
@@ -347,6 +354,119 @@ export class Fx {
     for (let i = 0; i < 10; i++) { const a = yaw + (Math.random() - 0.5) * arc, rr = r * (0.6 + Math.random() * 0.4); this.list.push({ x: x + Math.sin(a) * rr, y: 1, z: z + Math.cos(a) * rr, vx: Math.sin(a) * 3, vy: 0.5, vz: Math.cos(a) * 3, life: 0.2, max: 0.2, size: 0.14, col: new THREE.Color(col), kind: 'spark', rot: 0, grav: 4 }); }
   }
   private slashes: { m: THREE.Mesh; life: number }[] = [];
+  lastShell: THREE.Mesh | null = null;
+
+  // ------------------------------------------------------------------ 0.10.0: weapon VFX (Philip: "Add all 10")
+  private ribbons: { m: THREE.Mesh; life: number; max: number; vx: number; vz: number; grow: number }[] = [];
+  /** A flat glowing band along a path (lines are one pixel wide in WebGL; this has real width). */
+  ribbon(pts: THREE.Vector3[], w: number, col: number, life: number, drift: [number, number] = [0, 0], op = 1, grow = 0) {
+    if (pts.length < 2 || this.ribbons.length > 90) return;
+    const pos: number[] = [], idx: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+      let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const taper = i === 0 || i === pts.length - 1 ? 0.35 : 1, ox = -dz * w * 0.5 * taper, oz = dx * w * 0.5 * taper;
+      pos.push(pts[i].x + ox, pts[i].y, pts[i].z + oz, pts[i].x - ox, pts[i].y, pts[i].z - oz);
+      if (i) { const k = (i - 1) * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    m.frustumCulled = false; m.userData.op = op; m.renderOrder = 5;
+    this.scene.add(m); this.ribbons.push({ m, life, max: life, vx: drift[0], vz: drift[1], grow });
+  }
+  /** A jagged path between two points (for lightning). */
+  zig(ax: number, ay: number, az: number, bx: number, by: number, bz: number, n = 8, j = 0.45): THREE.Vector3[] {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= n; i++) { const t = i / n, k = i === 0 || i === n ? 0 : j; pts.push(new THREE.Vector3(ax + (bx - ax) * t + (Math.random() - 0.5) * k, ay + (by - ay) * t + (Math.random() - 0.5) * k * 0.4, az + (bz - az) * t + (Math.random() - 0.5) * k)); }
+    return pts;
+  }
+  /** Each heavy weapon's own muzzle flash, painted petals like the carbine's. */
+  gunFlash(style: 'cone' | 'spike' | 'star' | 'puff', x: number, y: number, z: number, yaw: number, col = 0xffd060) {
+    const at = (d: number) => [x + Math.sin(yaw) * d, z + Math.cos(yaw) * d] as const;
+    const P = (size: number, sx: number, off: number, c: number, life: number, rot = 0) => { const [px, pz] = at(off); this.list.push({ x: px, y, z: pz, vx: 0, vy: 0, vz: 0, life, max: life, size, sx, col: new THREE.Color(c), kind: 'mflash', rot: yaw + Math.PI + rot, grav: 0 }); };
+    if (style === 'cone') {
+      P(1.7, 1.15, 0.95, 0xffffff, 0.07); P(1.2, 0.7, 0.7, 0xffd890, 0.09, 0.4); P(1.2, 0.7, 0.7, 0xffd890, 0.09, -0.4);
+      this.list.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.08, max: 0.08, size: 2.2, col: new THREE.Color(0xffc060), kind: 'glow', rot: 0, grav: 0 });
+      // a ring of smoke blown out sideways
+      for (let i = 0; i < 7; i++) { const a = yaw + (i / 6 - 0.5) * 2.4, [px, pz] = at(0.6); this.list.push({ x: px, y, z: pz, vx: Math.sin(a) * 2.4, vy: 0.4, vz: Math.cos(a) * 2.4, life: 0.55, max: 0.55, size: 0.32, col: new THREE.Color(0xb8bcc4), kind: 'smoke', rot: Math.random() * 3, grav: -0.2 }); }
+      flashes.push({ x, y: y + 0.3, z, col: 0xffb868, i: 18, d: 9, life: 0.09, boom: false });
+    } else if (style === 'spike') {
+      P(2.8, 0.26, 1.7, 0xffffff, 0.07); P(1.3, 0.55, 0.55, col, 0.08);
+      this.list.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.16, max: 0.16, size: 1.0, col: new THREE.Color(0xffffff), kind: 'star', rot: yaw, grav: 0 });
+      flashes.push({ x, y: y + 0.3, z, col: 0xfff2c8, i: 14, d: 9, life: 0.08, boom: false });
+    } else if (style === 'star') {
+      this.list.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.05, max: 0.05, size: 0.5, col: new THREE.Color(0xfff0b0), kind: 'star', rot: Math.random() * 3, grav: 0 });
+      P(0.55, 0.5, 0.3, 0xffe8a0, 0.04);
+    } else {
+      P(0.9, 0.9, 0.4, col, 0.07);
+      this.list.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.1, max: 0.1, size: 1.2, col: new THREE.Color(col), kind: 'glow', rot: 0, grav: 0 });
+      { const [px, pz] = at(0.4); this.list.push({ x: px, y, z: pz, vx: Math.sin(yaw) * 0.8, vy: 0.6, vz: Math.cos(yaw) * 0.8, life: 0.6, max: 0.6, size: 0.4, col: new THREE.Color(0xc8ced4), kind: 'smoke', rot: Math.random() * 3, grav: -0.3 }); }
+      flashes.push({ x, y: y + 0.3, z, col, i: 10, d: 7, life: 0.08, boom: false });
+    }
+  }
+  /** A glint that builds before a shot (line rifle). */
+  chargeGlint(x: number, y: number, z: number, size: number, col = 0xffffff) { this.list.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.04, max: 0.04, size, col: new THREE.Color(col), kind: 'star', rot: Math.random() * 0.4, grav: 0 }); }
+  /** Molten drips off a plasma cut. */
+  drips(x: number, y: number, z: number, n = 2) { for (let i = 0; i < n; i++) this.list.push({ x: x + (Math.random() - 0.5) * 0.4, y, z: z + (Math.random() - 0.5) * 0.4, vx: (Math.random() - 0.5) * 0.6, vy: Math.random() * 0.8, vz: (Math.random() - 0.5) * 0.6, life: 0.5, max: 0.5, size: 0.08, col: new THREE.Color(Math.random() < 0.5 ? 0xffa030 : 0xffe080), kind: 'spark', rot: 0, grav: 9 }); }
+
+  // scorch and cut marks on the floor: white hot, then orange, then charred; they fade after a while
+  private scorchM: THREE.InstancedMesh | null = null; private scorchD: { x: number; z: number; s: number; t: number; hot: THREE.Color; cold: THREE.Color }[] = []; private scorchI = 0;
+  scorch(x: number, z: number, size: number, hot = 0xfff2d0, mid = 0xff7a20) {
+    if (!this.scorchM) {
+      const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
+      this.scorchM = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ map: glow(), transparent: true, depthWrite: false, opacity: 0.9 }), 96);
+      this.scorchM.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(96 * 3), 3);
+      this.scorchM.count = 0; this.scorchM.frustumCulled = false; this.scorchM.renderOrder = 1; this.scene.add(this.scorchM);
+    }
+    const d = { x, z, s: size, t: 0, hot: new THREE.Color(hot), cold: new THREE.Color(mid) };
+    if (this.scorchD.length < 96) this.scorchD.push(d); else this.scorchD[this.scorchI++ % 96] = d;
+  }
+  private _sm = new THREE.Matrix4(); private _sc = new THREE.Color(); private _char = new THREE.Color(0x14100c);
+  private updateScorch(dt: number) {
+    const M = this.scorchM; if (!M) return;
+    let n = 0;
+    for (const d of this.scorchD) {
+      d.t += dt; if (d.t > 10) continue;
+      const k = d.t;
+      if (k < 0.2) this._sc.copy(d.hot).lerp(d.cold, k / 0.2); else if (k < 1.6) this._sc.copy(d.cold).lerp(this._char, (k - 0.2) / 1.4); else this._sc.copy(this._char);
+      const s = d.s * (k > 8 ? 1 - (k - 8) / 2 : 1);
+      this._sm.makeScale(s, 1, s).setPosition(d.x, 0.035 + (n % 7) * 0.0015, d.z);
+      M.setMatrixAt(n, this._sm); M.setColorAt(n, this._sc); n++;
+    }
+    M.count = n; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true;
+  }
+
+  // EMP: a see-through dome of hexagons
+  private domes: { m: THREE.Mesh; t: number; life: number; r: number }[] = [];
+  dome(x: number, z: number, r: number, col: number) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uCol: { value: new THREE.Color(col) }, uA: { value: 1 } },
+      vertexShader: 'varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ vUv=uv; vN=normalize(normalMatrix*normal); vec4 mv=modelViewMatrix*vec4(position,1.); vV=-mv.xyz; gl_Position=projectionMatrix*mv; }',
+      fragmentShader: 'uniform vec3 uCol; uniform float uA; varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ vec2 p=vUv*vec2(30.,9.); p.x+=mod(floor(p.y),2.)*0.5; vec2 f=abs(fract(p)-0.5); float e=max(f.x*1.1+f.y*0.55,f.y*1.15); float edge=smoothstep(0.42,0.5,e); float fr=1.-abs(dot(normalize(vN),normalize(vV))); gl_FragColor=vec4(uCol*(edge*1.1+0.08+fr*0.9)*uA,1.); }',
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 14, 0, Math.PI * 2, 0, Math.PI / 2), mat);
+    m.position.set(x, 0.05, z); m.renderOrder = 6; this.scene.add(m);
+    this.domes.push({ m, t: 0, life: 0.7, r });
+  }
+  private updateDomes(dt: number) {
+    for (let i = this.domes.length - 1; i >= 0; i--) {
+      const d = this.domes[i]; d.t += dt; const k = Math.min(1, d.t / d.life);
+      d.m.scale.setScalar(d.r * (0.25 + 0.75 * (1 - (1 - Math.min(1, k * 2.5)) ** 3)));
+      (d.m.material as THREE.ShaderMaterial).uniforms.uA.value = (1 - k) ** 1.4 * (0.6 + 0.4 * Math.sin(d.t * 60) ** 2);
+      if (k >= 1) { this.scene.remove(d.m); d.m.geometry.dispose(); (d.m.material as THREE.Material).dispose(); this.domes.splice(i, 1); }
+    }
+  }
+  private updateRibbons(dt: number) {
+    for (let i = this.ribbons.length - 1; i >= 0; i--) {
+      const r = this.ribbons[i]; r.life -= dt;
+      const k = Math.max(0, r.life / r.max);
+      (r.m.material as THREE.MeshBasicMaterial).opacity = r.m.userData.op * k;
+      r.m.position.x += r.vx * dt; r.m.position.z += r.vz * dt;
+      if (r.grow) r.m.scale.y = 1 + (1 - k) * r.grow;
+      if (r.life <= 0) { this.scene.remove(r.m); r.m.geometry.dispose(); (r.m.material as THREE.Material).dispose(); this.ribbons.splice(i, 1); }
+    }
+  }
   /** 0.9.0 (Plasma Cutter): one frame of the cutting flame, blue-white at the nozzle going orange at the tips. */
   jet(x: number, y: number, z: number, yaw: number, len: number, half: number) {
     if (this.list.length > 1500) return;
@@ -432,6 +552,7 @@ export class Fx {
     }
     for (let i = this.slashes.length - 1; i >= 0; i--) { const q = this.slashes[i]; q.life -= dt; (q.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, q.life / 0.16) * 0.85; q.m.scale.setScalar(1 + (0.16 - q.life) * 0.8); if (q.life <= 0) { this.scene.remove(q.m); q.m.geometry.dispose(); (q.m.material as THREE.Material).dispose(); this.slashes.splice(i, 1); } }
     this.cel.update(dt); this.ova.update(dt);
+    this.updateRibbons(dt); this.updateDomes(dt); this.updateScorch(dt);
     this.flashK = Math.max(0, this.flashK - dt * 18); this.flashLight.intensity = this.flashK * 14;
     this.boomK = Math.max(0, this.boomK - dt * 3); this.boomLight.intensity = this.boomK * 30;
   }
@@ -444,5 +565,8 @@ export class Fx {
     for (const b of this.bolts) this.scene.remove(b.line);
     this.bolts.length = 0;
     for (const q of this.slashes) this.scene.remove(q.m); this.slashes.length = 0;
+    for (const r of this.ribbons) this.scene.remove(r.m); this.ribbons.length = 0;
+    for (const d of this.domes) this.scene.remove(d.m); this.domes.length = 0;
+    this.scorchD.length = 0; if (this.scorchM) this.scorchM.count = 0;
   }
 }

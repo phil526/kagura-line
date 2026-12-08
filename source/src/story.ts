@@ -44,7 +44,7 @@ export const FLOOR_RADIO: string[][] = [
 ];
 
 /** Said when the courier dies: the insurance reprint explains the restart. */
-export const DEATH_RADIO = ['@op Courier? Courier, respond! ... Signal lost. Insurance reprint authorised.'];
+export const DEATH_RADIO = ['@op Courier? Courier, respond!', '@op I have no vitals... Courier! Talk to me!', '@op Signal lost. Pulling you back to the lift. Insurance reprint authorised.'];
 export const DEATH_TITLE = 'SIGNAL LOST';
 export const DEATH_SUB = 'COURIER INSURANCE ACTIVE · BODY REPRINT READY';
 
