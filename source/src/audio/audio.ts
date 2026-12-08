@@ -29,10 +29,17 @@ function makeSfx(): Record<string, Buf> {
     charge: done(amp(osc(0.8, slide(200, 900, 0.5), 'saw'), (t: number) => Math.min(1, t * 3) * (t < 0.75 ? 1 : 0)), 0.35),
     spawn: done(amp(fm(0.5, slide(200, 1200, 0.3), 1.5, 2), pluck(0.2, 0.2)), 0.3),
     tick: menuTick(), chime: menuChime(),
+    // story and title (0.2.0)
+    static: done(mix([amp(filt(noise(0.5, r), 'bp', 2400, 0.8), (t: number) => (Math.sin(t * 90) > -0.3 ? 1 : 0.2) * Math.max(0, 1 - t / 0.5)), 1], [amp(grains(0.5, 30, r, { f0: 3000, f1: 8000 }), decay(0.3)), 0.4]), 0.45),
+    thunder: done(drive(mix([amp(filt(noise(3.2, r, 'brown'), 'lp', slide(2400, 90, 0.6)), (t: number) => Math.min(1, t * 40) * Math.exp(-t / 1.1) * (0.7 + 0.3 * Math.sin(t * 13))), 1], [amp(filt(noise(0.3, r), 'hp', 1500), decay(0.06)), 0.5]), 1.4), 0.95),
+    slam: done(drive(mix([amp(osc(1.2, slide(90, 30, 0.3)), pluck(0.002, 0.5)), 1], [amp(clang(1.2, 70, [1, 2.2, 3.9, 6.1], 0.6, r), pluck(0.002, 0.6)), 0.7], [amp(filt(noise(0.6, r, 'brown'), 'lp', 900), decay(0.15)), 0.8]), 1.8), 0.95),
+    sting: done(mix([amp(osc(2.4, 110, 'saw'), pluck(0.005, 1.6)), 0.5], [amp(osc(2.4, 164.8, 'saw'), pluck(0.005, 1.6)), 0.4], [amp(osc(2.4, 220, 'sq'), pluck(0.005, 1.2)), 0.25], [amp(osc(2.4, 329.6, 'saw'), pluck(0.005, 1.4)), 0.3], [amp(filt(noise(2.4, r), 'bp', slide(6000, 500, 1.5), 1.5), pluck(0.002, 0.8)), 0.3]), 0.9),
+    bike: done(amp(mix([osc(2.2, (t: number) => 70 + 50 * Math.sin(t * 2.6) + t * 30, 'saw'), 0.5], [filt(noise(2.2, r, 'pink'), 'bp', slide(500, 1600, 1.5), 1.2), 0.6]), (t: number) => Math.min(1, t * 1.5) * Math.max(0, 1 - Math.max(0, t - 1.4) / 0.8)), 0.6),
+    tape: done(amp(osc(0.7, slide(900, 120, 0.6), 'sq'), (t: number) => Math.max(0, 1 - t / 0.7) * (0.6 + 0.4 * Math.sin(t * 200))), 0.3),
   };
 }
 
-const VOL: Record<string, number> = { shot: 0.22, shotBig: 0.3, foeShot: 0.22, foeRing: 0.3, hit: 0.2, clank: 0.25, boom: 0.7, pop: 0.45, roll: 0.3, hurt: 0.55, pulse: 0.6, surge: 0.75, zap: 0.35, pickup: 0.45, door: 0.4, alarm: 0.35, lift: 0.5, bite: 0.4, charge: 0.35, spawn: 0.18, tick: CHIME_LEVEL.tick, chime: CHIME_LEVEL.chime };
+const VOL: Record<string, number> = { shot: 0.22, shotBig: 0.3, foeShot: 0.22, foeRing: 0.3, hit: 0.2, clank: 0.25, boom: 0.7, pop: 0.45, roll: 0.3, hurt: 0.55, pulse: 0.6, surge: 0.75, zap: 0.35, pickup: 0.45, door: 0.4, alarm: 0.35, lift: 0.5, bite: 0.4, charge: 0.35, spawn: 0.18, tick: CHIME_LEVEL.tick, chime: CHIME_LEVEL.chime, static: 0.3, thunder: 0.8, slam: 0.85, sting: 0.7, bike: 0.55, tape: 0.3 };
 
 export class Audio {
   ctx: AudioContext | null = null;

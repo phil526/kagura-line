@@ -1,19 +1,15 @@
-// Characters built from simple shapes, shaded in two flat tones with an ink outline (the 90s cel look).
-// Every moving part is its own group with its pivot on the joint, posed by code each frame.
+// Characters: the Blender parts (models.ts) on joint groups posed by code each frame, shaded in two flat tones
+// with an ink outline (the 90s cel look). Falls back to the 0.1.0 primitive models if the GLB fails to load.
 import * as THREE from 'three';
-import { ramp } from './textures';
+import { buildPart, GOLD, has, inkMat, modelsReady, toonMat, ZONE_PAINT, type Paint } from './models';
+import * as prim from './primitives';
+import type { ZoneKey } from '../zones';
 
 const INK = new THREE.MeshBasicMaterial({ color: 0x0a0a10, side: THREE.BackSide });
-const matCache = new Map<string, THREE.MeshToonMaterial>();
-export function toon(hex: number, emissive = 0): THREE.MeshToonMaterial {
-  const k = hex + '/' + emissive;
-  let m = matCache.get(k);
-  if (!m) { m = new THREE.MeshToonMaterial({ color: hex, gradientMap: ramp(), emissive: emissive ? new THREE.Color(emissive) : new THREE.Color(0) }); matCache.set(k, m); }
-  return m;
-}
+export function toon(hex: number, emissive = 0): THREE.MeshToonMaterial { return toonMat(hex, emissive); }
 export const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-/** A part with its ink outline (an inflated back-facing copy). */
+/** A primitive part with its ink outline (an inflated back-facing copy). */
 export function part(geo: THREE.BufferGeometry, mat: THREE.Material, ink = 0.035): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat);
   if (ink > 0) {
@@ -26,10 +22,6 @@ export function part(geo: THREE.BufferGeometry, mat: THREE.Material, ink = 0.035
   }
   return m;
 }
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-const cap = (r: number, l: number, s = 6) => new THREE.CapsuleGeometry(r, l, 2, s);
-const cyl = (r0: number, r1: number, h: number, s = 8) => new THREE.CylinderGeometry(r0, r1, h, s);
-const sph = (r: number, s = 10) => new THREE.SphereGeometry(r, s, Math.max(6, s - 2));
 
 export interface Rig {
   root: THREE.Group;   // placed at the feet, turned to face
@@ -40,83 +32,116 @@ export interface Rig {
   legL: THREE.Group; legR: THREE.Group; shinL: THREE.Group; shinR: THREE.Group;
   gun: THREE.Group; muzzle: THREE.Object3D;
   parts: THREE.Mesh[];
+  hair?: THREE.Group;
+  neck?: THREE.Object3D;   // where the scarf hangs from
+  eyes?: THREE.Mesh[];
+}
+export interface FoeRig {
+  root: THREE.Group; spin?: THREE.Object3D; legs: THREE.Object3D[]; turret?: THREE.Object3D; parts: THREE.Mesh[]; muzzle: THREE.Object3D; core?: THREE.Mesh; rig?: Rig;
+  eyes: THREE.Mesh[];          // their own materials, brightened for wind-up tells
+  rings?: THREE.Group[];       // boss armour rings (break off by phase)
+  panels?: THREE.Group;        // boss armour petals (close over the core)
 }
 
 function limb(parent: THREE.Object3D, x: number, y: number, z: number): THREE.Group { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; }
+function collect(o: THREE.Object3D): THREE.Mesh[] { const out: THREE.Mesh[] = []; o.traverse(c => { if ((c as THREE.Mesh).isMesh && !c.userData.ink) out.push(c as THREE.Mesh); }); return out; }
+/** Give each glowing part its own material, so one machine's tell can brighten without lighting up the rest. */
+function ownEyes(root: THREE.Object3D): THREE.Mesh[] {
+  const eyes: THREE.Mesh[] = [];
+  root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.eye) { m.material = (m.material as THREE.Material).clone(); eyes.push(m); } });
+  return eyes;
+}
+const add = (g: THREE.Object3D, name: string, opts: Parameters<typeof buildPart>[1] = {}) => { const p = buildPart(name, opts); if (p) g.add(p); return p; };
+
+// ------------------------------------------------------------------------------------------------ the hero
+/** Rim light for the hero only: a cyan edge so he pops off the dark floor. */
+function rimify(m: THREE.MeshToonMaterial, rim: THREE.Color, k: { value: number }): THREE.MeshToonMaterial {
+  const mm = m.clone();
+  mm.onBeforeCompile = sh => {
+    sh.uniforms.rimCol = { value: rim }; sh.uniforms.rimK = k;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 rimCol; uniform float rimK;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ float f = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0); totalEmissiveRadiance += rimCol * smoothstep(0.55, 0.95, f) * rimK; }');
+  };
+  mm.customProgramCacheKey = () => 'rim';
+  return mm;
+}
+export const heroFx = { rim: { value: 0.9 } };
 
 /**
- * The stand-in hero: a courier in a short orange jacket, dark trousers, a visor and a scarf.
- * Philip will design his own hero; this one only holds the place.
+ * The stand-in hero: a courier in an orange jacket, olive cargo trousers, goggles on the forehead and a red scarf
+ * (as in the title painting). Philip will design his own hero; this one holds the place.
  */
-export function makeHero(): Rig {
-  const P: THREE.Mesh[] = [];
-  const add = (p: THREE.Object3D, m: THREE.Mesh, x = 0, y = 0, z = 0) => { m.position.set(x, y, z); p.add(m); P.push(m); return m; };
-  const jacket = toon(0xe0702a), dark = toon(0x2a2d3a), skin = toon(0xf0c8a8), hair = toon(0x23222e), visor = toon(0x40e0ff, 0x1a6a80), scarf = toon(0xd83040), metal = toon(0x8a8f9a), boot = toon(0x1c1c22);
+export function makeHero(ghost?: THREE.Material): Rig {
+  if (!modelsReady || !has('KLH_torso')) return prim.makeHeroPrim();
   const root = new THREE.Group();
   const body = limb(root, 0, 0.92, 0);
-  add(body, part(box(0.36, 0.2, 0.24), dark));
   const torso = limb(body, 0, 0.08, 0);
-  add(torso, part(cap(0.2, 0.26, 8), jacket), 0, 0.26, 0).scale.set(1, 1, 0.78);
-  add(torso, part(box(0.34, 0.08, 0.2), toon(0x3a3e4c)), 0, 0.08, 0);
-  add(torso, part(cyl(0.16, 0.2, 0.12, 8), scarf), 0, 0.53, 0);
-  const tail = add(torso, part(box(0.1, 0.32, 0.04), scarf), 0.08, 0.4, -0.2); tail.rotation.x = 0.4;
   const head = limb(torso, 0, 0.62, 0);
-  add(head, part(sph(0.16, 12), skin), 0, 0.13, 0);
-  add(head, part(sph(0.175, 10), hair), 0, 0.18, -0.03).scale.set(1, 0.9, 1.05);
-  add(head, part(box(0.3, 0.08, 0.12), visor), 0, 0.27, 0.1).rotation.x = -0.35;
-  for (let k = 0; k < 5; k++) { const sp = add(head, part(new THREE.ConeGeometry(0.06, 0.2, 5), hair), -0.12 + k * 0.06, 0.3, -0.08); sp.rotation.x = -0.9; sp.rotation.z = (k - 2) * 0.25; }
+  const hair = limb(head, 0, 0, 0);
   const armL = limb(torso, -0.27, 0.45, 0), armR = limb(torso, 0.27, 0.45, 0);
-  for (const a of [armL, armR]) add(a, part(cap(0.075, 0.2), jacket), 0, -0.15, 0);
   const foreL = limb(armL, 0, -0.32, 0), foreR = limb(armR, 0, -0.32, 0);
-  for (const f of [foreL, foreR]) { add(f, part(cap(0.065, 0.18), dark), 0, -0.13, 0); add(f, part(sph(0.07, 8), skin), 0, -0.29, 0); }
   const legL = limb(body, -0.11, -0.06, 0), legR = limb(body, 0.11, -0.06, 0);
-  for (const l of [legL, legR]) add(l, part(cap(0.09, 0.26), dark), 0, -0.2, 0);
-  const shinL = limb(legL, 0, -0.42, 0), shinR = limb(legR, 0, -0.42, 0);
-  for (const s of [shinL, shinR]) { add(s, part(cap(0.08, 0.24), dark), 0, -0.2, 0); add(s, part(box(0.15, 0.11, 0.26), boot), 0, -0.4, 0.04); }
-  // carbine in the right hand, held forward
+  const shinL = limb(legL, 0, -0.42, 0.02), shinR = limb(legR, 0, -0.42, 0.02);
   const gun = limb(foreR, 0, -0.3, 0.06); gun.rotation.x = Math.PI / 2;
-  add(gun, part(box(0.08, 0.12, 0.56), metal), 0, 0, 0.18);
-  add(gun, part(box(0.06, 0.16, 0.08), dark), 0, -0.1, 0.02);
-  add(gun, part(cyl(0.025, 0.025, 0.2, 6), dark), 0, 0.01, 0.52).rotation.x = Math.PI / 2;
-  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.01, 0.65); gun.add(muzzle);
-  return { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: P };
+  const o = { ink: ghost ? 0 : 0.034 };
+  add(body, 'KLH_body', o); add(torso, 'KLH_torso', o); add(head, 'KLH_head', o); add(hair, 'KLH_hair', o);
+  add(armL, 'KLH_armL', o); add(armR, 'KLH_armR', o); add(foreL, 'KLH_foreL', o); add(foreR, 'KLH_foreR', o);
+  add(legL, 'KLH_legL', o); add(legR, 'KLH_legR', o); add(shinL, 'KLH_shinL', o); add(shinR, 'KLH_shinR', o);
+  add(gun, 'KLH_gun', o);
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.02, 0.68); gun.add(muzzle);
+  const neck = new THREE.Object3D(); neck.position.set(0, 0.56, -0.1); torso.add(neck);
+  const eyes: THREE.Mesh[] = [];
+  const rim = new THREE.Color(0x60e8ff);
+  root.traverse(q => {
+    const m = q as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (ghost) { m.material = ghost; return; }
+    if (m.userData.ink) { m.material = inkMat(0x07070c); return; }
+    if (m.userData.eye) { m.material = (m.material as THREE.Material).clone(); eyes.push(m); return; }
+    m.material = rimify(m.material as THREE.MeshToonMaterial, rim, heroFx.rim);
+  });
+  return { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root), hair, neck, eyes };
 }
 
-/** Pose a biped: run cycle from speed, upper body turned to the aim, arms holding the gun forward. */
+/** Pose a biped: run cycle from speed, upper body turned to the aim, both hands on the gun. */
 export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number } = {}) {
   const run = Math.min(1, speed / 6);
   const ph = t * (7 + run * 5);
   const s = Math.sin(ph), c = Math.cos(ph);
-  // legs follow the way of travel; the torso looks at the aim
   let legYaw = speed > 0.3 ? moveYaw : aimYaw;
-  // never let the hips twist more than 100 degrees from the aim: run backwards instead
-  let d = angDiff(legYaw, aimYaw);
   let back = 1;
-  if (Math.abs(d) > Math.PI * 0.6) { legYaw = legYaw + Math.PI; d = angDiff(legYaw, aimYaw); back = -1; }
+  if (Math.abs(angDiff(legYaw, aimYaw)) > Math.PI * 0.6) { legYaw = legYaw + Math.PI; back = -1; }
   r.root.rotation.y = legYaw;
-  r.torso.rotation.y = d * -1;
-  r.torso.rotation.y = -angDiff(legYaw, aimYaw);
-  r.legL.rotation.x = s * 0.75 * run * back; r.legR.rotation.x = -s * 0.75 * run * back;
-  r.shinL.rotation.x = Math.max(0, -c) * 0.9 * run + 0.05; r.shinR.rotation.x = Math.max(0, c) * 0.9 * run + 0.05;
-  r.body.position.y = 0.92 + Math.abs(s) * 0.05 * run - run * 0.04;
-  r.body.rotation.x = run * 0.12;
-  r.torso.rotation.x = -run * 0.06;
-  // gun arms
+  const twist = -angDiff(legYaw, aimYaw);
+  r.torso.rotation.set(0, twist, 0);
+  r.legL.rotation.set(s * 0.8 * run * back, 0, 0); r.legR.rotation.set(-s * 0.8 * run * back, 0, 0);
+  r.shinL.rotation.x = Math.max(0, -c) * 1.0 * run + 0.05; r.shinR.rotation.x = Math.max(0, c) * 1.0 * run + 0.05;
+  // breathing when still, a lean into the run, a bob on each stride
+  const breathe = (1 - run) * Math.sin(t * 2.2);
+  r.body.position.y = 0.92 + Math.abs(s) * 0.06 * run - run * 0.05 + breathe * 0.008;
+  r.body.rotation.set(run * 0.16, 0, Math.sin(ph) * 0.04 * run);
+  r.torso.rotation.x = -run * 0.05 + breathe * 0.02;
+  // two hands on the carbine; a kick on every shot
   const rec = opts.recoil ?? 0;
-  r.armR.rotation.set(-1.35 + rec * 0.25, 0, 0.05);
-  r.foreR.rotation.set(-0.2, 0, 0);
-  r.armL.rotation.set(-1.2, 0, 0.65);
-  r.foreL.rotation.set(-0.5, 0, 0);
-  r.head.rotation.set(0, 0, 0);
+  r.torso.rotation.x -= rec * 0.07;
+  r.armR.rotation.set(-1.35 + rec * 0.3, 0, 0.05);
+  r.foreR.rotation.set(-0.2 - rec * 0.15, 0, 0);
+  r.armL.rotation.set(-1.25 + rec * 0.15, 0, 0.72);
+  r.foreL.rotation.set(-0.55, 0, -0.35);
+  r.head.rotation.set(0.05 - rec * 0.05, 0, 0);
+  if (r.hair) r.hair.rotation.set(-run * 0.08 + Math.abs(s) * 0.05 * run + breathe * 0.01, 0, Math.sin(ph * 0.5) * 0.03 * run);
+  const hurt = opts.hurt ?? 0;
+  if (hurt > 0) { r.torso.rotation.x += hurt * 0.35; r.head.rotation.x -= hurt * 0.3; r.head.rotation.z = Math.sin(t * 40) * 0.1 * hurt; r.armL.rotation.x += hurt * 0.4; }
   if (opts.roll && opts.roll > 0) {
-    // a forward roll: tuck and spin about the hips
+    // a tucked forward roll about the hips
     const a = (1 - opts.roll) * Math.PI * 2;
     r.root.rotation.y = moveYaw;
-    r.torso.rotation.y = 0;
-    r.body.rotation.x = a;
-    r.body.position.y = 0.55 + Math.sin(a / 2) * 0.1;
-    r.legL.rotation.x = r.legR.rotation.x = -1.4; r.shinL.rotation.x = r.shinR.rotation.x = 2.0;
-    r.armL.rotation.set(-0.6, 0, 0.3); r.armR.rotation.set(-0.6, 0, -0.3);
+    r.torso.rotation.set(0.5, 0, 0);
+    r.body.rotation.set(a, 0, 0);
+    r.body.position.y = 0.5 + Math.sin(a / 2) * 0.12;
+    r.legL.rotation.x = r.legR.rotation.x = -1.6; r.shinL.rotation.x = r.shinR.rotation.x = 2.2;
+    r.armL.rotation.set(-0.9, 0, 0.3); r.armR.rotation.set(-0.9, 0, -0.3); r.foreL.rotation.set(-1.2, 0, 0); r.foreR.rotation.set(-1.2, 0, 0);
+    r.head.rotation.set(0.6, 0, 0);
   }
   if (opts.dead && opts.dead > 0) {
     const k = Math.min(1, opts.dead * 2);
@@ -126,134 +151,133 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
 
 export function angDiff(a: number, b: number) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
 
-// ----------------------------------------------------------------- foes
-export interface FoeRig { root: THREE.Group; spin?: THREE.Object3D; legs: THREE.Object3D[]; turret?: THREE.Object3D; parts: THREE.Mesh[]; muzzle: THREE.Object3D; core?: THREE.Mesh; rig?: Rig }
+// ------------------------------------------------------------------------------------------------ foes
+export type Look = { zone: ZoneKey; champion: boolean };
+function paintFor(type: string, look: Look): Paint {
+  const z = ZONE_PAINT[look.zone];
+  const p: Paint = { ...z.any, ...(z[type] ?? {}) };
+  if (look.champion) { p.KL_Trim = GOLD; p.KL_Dark2 = 0x8a6a20; }
+  return p;
+}
+const optsFor = (type: string, look: Look, ink = 0.03) => ({ paint: paintFor(type, look), ink, inkCol: look.champion ? GOLD : undefined });
+const fallback = (r: Omit<FoeRig, 'eyes'>): FoeRig => ({ ...r, eyes: r.core ? [r.core] : [] });
 
-function collect(o: THREE.Object3D): THREE.Mesh[] { const out: THREE.Mesh[] = []; o.traverse(c => { if ((c as THREE.Mesh).isMesh && !c.userData.ink) out.push(c as THREE.Mesh); }); return out; }
-
-/** GULL: a hovering survey drone, a disc with a lens and a rotor ring. */
-export function makeGull(): FoeRig {
+/** GULL: a flat survey drone with swept wings and a rotor ring. */
+export function makeGull(look: Look): FoeRig {
+  if (!has('KLG_body')) return fallback(prim.makeGullPrim());
   const root = new THREE.Group();
-  const hover = new THREE.Group(); hover.position.y = 1.5; root.add(hover);
-  const shell = toon(0xd8d4c8), dark = toon(0x2a2e38), lens = toon(0xff3a6a, 0xaa1040);
-  hover.add(part(cyl(0.45, 0.32, 0.22, 12), shell));
-  const top = part(sph(0.3, 10), shell); top.position.y = 0.1; top.scale.y = 0.5; hover.add(top);
-  const eye = part(sph(0.13, 8), lens); eye.position.set(0, -0.02, 0.36); hover.add(eye);
-  const spin = new THREE.Group(); hover.add(spin);
-  const ring = part(new THREE.TorusGeometry(0.62, 0.05, 6, 20), dark); ring.rotation.x = Math.PI / 2; spin.add(ring);
-  for (let i = 0; i < 3; i++) { const b = part(box(0.08, 0.03, 0.6), dark); b.rotation.y = (i / 3) * Math.PI * 2; b.position.y = 0.0; spin.add(b); }
+  const hover = limb(root, 0, 1.5, 0);
+  add(hover, 'KLG_body', optsFor('gull', look));
+  const spin = limb(hover, 0, 0, 0);
+  add(spin, 'KLG_rotor', optsFor('gull', look, 0.02));
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, -0.02, 0.5); hover.add(muzzle);
-  return { root, spin, legs: [hover], parts: collect(root), muzzle, core: eye };
+  const eyes = ownEyes(root);
+  return { root, spin, legs: [hover], parts: collect(root), muzzle, core: eyes[0], eyes };
 }
 
-/** CRAWLER: a six-legged maintenance crab that runs you down and bites. */
-export function makeCrawler(): FoeRig {
+/** CRAWLER: a low, wide six-legged maintenance crab that runs you down and bites. */
+export function makeCrawler(look: Look): FoeRig {
+  if (!has('KLC_body')) return fallback(prim.makeCrawlerPrim());
   const root = new THREE.Group();
-  const shell = toon(0xc8a030), dark = toon(0x2c2a26), eye = toon(0x90ff50, 0x307010);
-  const body = new THREE.Group(); body.position.y = 0.45; root.add(body);
-  const b = part(sph(0.42, 10), shell); b.scale.set(1, 0.5, 1.2); body.add(b);
-  const head = part(box(0.36, 0.2, 0.26), dark); head.position.set(0, 0.02, 0.45); body.add(head);
-  const e = part(box(0.24, 0.06, 0.04), eye); e.position.set(0, 0.05, 0.59); body.add(e);
+  const body = limb(root, 0, 0.45, 0);
+  add(body, 'KLC_body', optsFor('crawler', look));
   const legs: THREE.Object3D[] = [];
   for (let i = 0; i < 6; i++) {
     const side = i < 3 ? -1 : 1, k = i % 3;
-    const hip = new THREE.Group(); hip.position.set(side * 0.3, 0, -0.3 + k * 0.3); body.add(hip);
-    const up = part(box(0.42, 0.06, 0.06), dark); up.position.x = side * 0.2; up.rotation.z = side * -0.5; hip.add(up);
-    const lo = part(box(0.06, 0.42, 0.06), dark); lo.position.set(side * 0.4, -0.22, 0); hip.add(lo);
+    const hip = limb(body, side * 0.3, 0, -0.3 + k * 0.3);
+    add(hip, 'KLC_leg', { ...optsFor('crawler', look, 0.02), mirror: side < 0 });
     hip.userData.side = side; hip.userData.k = k;
     legs.push(hip);
   }
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.1, 0.6); body.add(muzzle);
-  return { root, legs, parts: collect(root), muzzle, spin: body, core: e };
+  const eyes = ownEyes(root);
+  return { root, legs, parts: collect(root), muzzle, spin: body, core: eyes[0], eyes };
 }
 
-/** PICKET: a slim security android with a rifle; fires aimed bursts. */
-export function makePicket(): FoeRig {
-  const r = makeHeroLike(0xdad8e2, 0x3a3e50, 0xff4040);
-  return { root: r.root, legs: [], parts: r.parts, muzzle: r.muzzle, rig: r };
-}
-function makeHeroLike(shellHex: number, darkHex: number, eyeHex: number): Rig {
-  const P: THREE.Mesh[] = [];
-  const add = (p: THREE.Object3D, m: THREE.Mesh, x = 0, y = 0, z = 0) => { m.position.set(x, y, z); p.add(m); P.push(m); return m; };
-  const shell = toon(shellHex), dark = toon(darkHex), eye = toon(eyeHex, eyeHex & 0x7f7f7f);
+function makeBiped(prefix: string, look: Look, hipY: number): Rig {
   const root = new THREE.Group();
-  const body = limb(root, 0, 0.98, 0);
-  add(body, part(box(0.3, 0.16, 0.2), dark));
+  const body = limb(root, 0, hipY, 0);
   const torso = limb(body, 0, 0.08, 0);
-  add(torso, part(box(0.42, 0.42, 0.26), shell), 0, 0.3, 0);
-  add(torso, part(box(0.2, 0.2, 0.06), dark), 0, 0.28, 0.14);
   const head = limb(torso, 0, 0.6, 0);
-  add(head, part(box(0.22, 0.26, 0.24), shell), 0, 0.1, 0);
-  add(head, part(box(0.2, 0.05, 0.04), eye), 0, 0.12, 0.13);
   const armL = limb(torso, -0.29, 0.46, 0), armR = limb(torso, 0.29, 0.46, 0);
-  for (const a of [armL, armR]) add(a, part(box(0.12, 0.34, 0.12), shell), 0, -0.16, 0);
   const foreL = limb(armL, 0, -0.34, 0), foreR = limb(armR, 0, -0.34, 0);
-  for (const f of [foreL, foreR]) add(f, part(box(0.1, 0.32, 0.1), dark), 0, -0.15, 0);
   const legL = limb(body, -0.12, -0.06, 0), legR = limb(body, 0.12, -0.06, 0);
-  for (const l of [legL, legR]) add(l, part(box(0.14, 0.44, 0.14), shell), 0, -0.2, 0);
   const shinL = limb(legL, 0, -0.44, 0), shinR = limb(legR, 0, -0.44, 0);
-  for (const s of [shinL, shinR]) { add(s, part(box(0.12, 0.42, 0.12), dark), 0, -0.2, 0); add(s, part(box(0.16, 0.08, 0.26), dark), 0, -0.43, 0.04); }
-  const gun = limb(foreR, 0, -0.3, 0.06); gun.rotation.x = Math.PI / 2;
-  add(gun, part(box(0.1, 0.14, 0.7), toon(0x3a3a44)), 0, 0, 0.22);
-  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0, 0.6); gun.add(muzzle);
-  return { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: P };
+  const gun = limb(foreR, 0, -0.32, 0.06); gun.rotation.x = Math.PI / 2;
+  const o = optsFor('picket', look);
+  for (const [g, n] of [[body, 'body'], [torso, 'torso'], [head, 'head'], [armL, 'armL'], [armR, 'armR'], [foreL, 'foreL'], [foreR, 'foreR'], [legL, 'legL'], [legR, 'legR'], [shinL, 'shinL'], [shinR, 'shinR'], [gun, 'gun']] as const) add(g, prefix + n, o);
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.02, 0.92); gun.add(muzzle);
+  return { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root) };
 }
 
-/** HAULER: a big cargo loader on two thick legs with claw arms; slow, tough, fires rings and charges. */
-export function makeHauler(): FoeRig {
+/** PICKET: a tall thin security android with a long rifle; fires aimed bursts after its visor flares. */
+export function makePicket(look: Look): FoeRig {
+  if (!has('KLP_torso')) return fallback(prim.makePicketPrim());
+  const r = makeBiped('KLP_', look, 0.98);
+  const eyes = ownEyes(r.root);
+  r.parts = collect(r.root);
+  return { root: r.root, legs: [], parts: r.parts, muzzle: r.muzzle, rig: r, eyes, core: eyes[0] };
+}
+
+/** HAULER: a wide hunched cargo loader on two thick legs with claw arms; slow, tough, fires rings and charges. */
+export function makeHauler(look: Look): FoeRig {
+  if (!has('KLU_body')) return fallback(prim.makeHaulerPrim());
   const root = new THREE.Group();
-  const paint = toon(0xd85a2a), dark = toon(0x2a2a30), glass = toon(0x60d0ff, 0x205070), hazard = toon(0xe8c020);
-  const body = new THREE.Group(); body.position.y = 1.7; root.add(body);
-  body.add(part(box(1.5, 1.1, 1.2), paint, 0.05));
-  const cab = part(box(0.9, 0.5, 0.2), glass, 0.04); cab.position.set(0, 0.1, 0.62); body.add(cab);
-  const stripe = part(box(1.52, 0.14, 1.22), hazard, 0.0); stripe.position.y = -0.45; body.add(stripe);
-  const turret = new THREE.Group(); turret.position.y = 0.6; body.add(turret);
-  turret.add(part(cyl(0.3, 0.38, 0.3, 10), dark, 0.04));
+  const body = limb(root, 0, 1.7, 0);
+  const o = optsFor('hauler', look, 0.04);
+  add(body, 'KLU_body', o);
+  const turret = limb(body, 0, 0.6, 0.3);
+  add(turret, 'KLU_turret', o);
   const legs: THREE.Object3D[] = [];
   for (const sx of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(sx * 0.55, -0.5, 0); body.add(hip);
-    const th = part(box(0.36, 0.8, 0.42), dark, 0.04); th.position.y = -0.4; hip.add(th);
-    const ft = part(box(0.5, 0.2, 0.8), paint, 0.04); ft.position.set(0, -1.1, 0.08); hip.add(ft);
+    const hip = limb(body, sx * 0.55, -0.5, 0);
+    add(hip, 'KLU_leg', { ...o, mirror: sx < 0 });
     legs.push(hip);
-    const arm = new THREE.Group(); arm.position.set(sx * 0.9, 0.1, 0.2); body.add(arm);
-    const ua = part(box(0.26, 0.26, 0.9), dark, 0.04); ua.position.z = 0.4; arm.add(ua);
-    const claw = part(box(0.42, 0.18, 0.36), paint, 0.04); claw.position.set(0, -0.05, 0.95); arm.add(claw);
+    const arm = limb(body, sx * 0.9, 0.1, 0.2);
+    add(arm, 'KLU_arm', { ...o, mirror: sx < 0 });
     legs.push(arm);
   }
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.1, 0.9); body.add(muzzle);
-  return { root, legs, parts: collect(root), muzzle, turret, spin: body, core: cab };
+  const eyes = ownEyes(root);
+  return { root, legs, parts: collect(root), muzzle, turret, spin: body, core: eyes[0], eyes };
 }
 
-/** TURRET: a floor-mounted spinner that sprays spirals. */
-export function makeTurret(): FoeRig {
+/** TURRET: a squat floor gun dome that unfolds, spins up and sprays spirals. */
+export function makeTurret(look: Look): FoeRig {
+  if (!has('KLT_base')) return fallback(prim.makeTurretPrim());
   const root = new THREE.Group();
-  const base = toon(0x50545e), head = toon(0xc8c4b8), eye = toon(0xffa030, 0x804010);
-  root.add(part(cyl(0.6, 0.75, 0.4, 10), base, 0.04)).position.y = 0.2;
-  const turret = new THREE.Group(); turret.position.y = 0.6; root.add(turret);
-  turret.add(part(sph(0.45, 10), head, 0.04));
-  for (let i = 0; i < 4; i++) { const b = part(box(0.1, 0.1, 0.5), base, 0.03); const a = (i / 4) * Math.PI * 2; b.position.set(Math.sin(a) * 0.4, 0.05, Math.cos(a) * 0.4); b.rotation.y = a; turret.add(b); }
-  const e = part(sph(0.14, 8), eye); e.position.y = 0.38; turret.add(e);
-  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.05, 0.6); turret.add(muzzle);
-  return { root, legs: [], parts: collect(root), muzzle, turret, core: e };
+  add(root, 'KLT_base', optsFor('turret', look, 0.04));
+  const turret = limb(root, 0, 0.6, 0);
+  add(turret, 'KLT_head', optsFor('turret', look, 0.04));
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.02, 0.95); turret.add(muzzle);
+  const eyes = ownEyes(root);
+  return { root, legs: [], parts: collect(root), muzzle, turret, core: eyes[eyes.length - 1], eyes };
 }
 
-/** THE WARDEN CORE (final boss): a ring-armoured core on a spider frame, guarded by orbiting shields. */
-export function makeBoss(): FoeRig {
+/** THE WARDEN CORE: a glowing core in three rotating armour rings on six spider legs, with petals of armour that
+ *  close over the core between attacks (it only takes full damage while they are open). */
+export function makeBoss(look: Look): FoeRig {
+  if (!has('KLB_core')) return fallback(prim.makeBossPrim());
   const root = new THREE.Group();
-  const shell = toon(0xd8d4ca), dark = toon(0x24262e), core = toon(0xff3a8a, 0xb01050), cyan = toon(0x40f0ff, 0x107080);
-  const body = new THREE.Group(); body.position.y = 2.6; root.add(body);
-  const c = part(sph(1.0, 16), core, 0.06); body.add(c);
-  const spin = new THREE.Group(); body.add(spin);
-  for (let i = 0; i < 3; i++) { const r = part(new THREE.TorusGeometry(1.5 + i * 0.25, 0.12, 6, 28), i === 1 ? cyan : shell, 0.04); r.rotation.x = Math.PI / 2 + (i - 1) * 0.5; r.rotation.y = i * 0.8; spin.add(r); }
+  const body = limb(root, 0, 2.6, 0);
+  const o = optsFor('boss', look, 0.05);
+  add(body, 'KLB_core', { ...o, ink: 0 });
+  add(body, 'KLB_frame', o);
+  const spin = limb(body, 0, 0, 0);
+  const rings: THREE.Group[] = [];
+  for (let i = 0; i < 3; i++) { const g = limb(spin, 0, 0, 0); add(g, 'KLB_ring' + i, o); g.rotation.set((i - 1) * 0.5, i * 0.8, 0); rings.push(g); }
+  const panels = limb(body, 0, 0, 0);
+  for (let i = 0; i < 4; i++) { const hinge = limb(panels, 0, 0, 0); hinge.rotation.y = (i / 4) * Math.PI * 2; add(hinge, 'KLB_panel', o); }
   const legs: THREE.Object3D[] = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.3;
-    const hip = new THREE.Group(); hip.position.set(Math.sin(a) * 0.9, -0.3, Math.cos(a) * 0.9); hip.rotation.y = a; body.add(hip);
-    const up = part(box(0.24, 0.24, 1.6), dark, 0.04); up.position.set(0, 0.4, 0.75); up.rotation.x = -0.6; hip.add(up);
-    const lo = part(box(0.2, 2.2, 0.2), shell, 0.04); lo.position.set(0, -0.6, 1.5); hip.add(lo);
+    const hip = limb(body, Math.sin(a) * 0.9, -0.3, Math.cos(a) * 0.9); hip.rotation.y = a;
+    add(hip, 'KLB_leg', o);
     legs.push(hip);
   }
-  const turret = new THREE.Group(); body.add(turret);
+  const turret = limb(body, 0, 0, 0);
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0, 1.2); turret.add(muzzle);
-  return { root, spin, legs, parts: collect(root), muzzle, turret, core: c };
+  const eyes = ownEyes(root);
+  const core = eyes.find(e => e.userData.matName === 'KL_EyeMagenta' && e.parent?.parent === body) ?? eyes[0];
+  return { root, spin, legs, parts: collect(root), muzzle, turret, core, eyes, rings, panels };
 }

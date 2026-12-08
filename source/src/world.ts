@@ -5,7 +5,7 @@ import { type Zone } from './zones';
 export const CELL = 2;
 export const enum C { VOID = 0, FLOOR = 1, WALL = 2, BLOCK = 3, PROP = 4, DOOR = 5, PILLAR = 6 }
 
-export interface Lamp { x: number; z: number; col: number; y: number }
+export interface Lamp { x: number; z: number; col: number; y: number; flicker?: number; f?: number }
 export interface Prop { kind: 'crate' | 'box' | 'drum' | 'long' | 'console'; x: number; z: number; w: number; d: number; h: number; cells: number[]; hp: number; dead: boolean; rot: number; id: number }
 export interface Door { cells: number[]; open: boolean; t: number; x: number; z: number; w: number }
 export interface Room {
