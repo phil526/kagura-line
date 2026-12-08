@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { C, CELL, type Level, type Prop } from '../world';
 import { glow, swatch } from './textures';
-import { buildPart, has } from './models';
+import { buildPart, has, mergeParts } from './models';
 import { zoneDecor, type Decor } from './decor';
 
 class Builder {
@@ -58,6 +58,7 @@ export class LevelView {
     const z = lv.zone.key, W = lv.W, H = lv.H;
     // 0.4.0: the painted rust plates pulled towards the reference's cold grey-teal concrete (Philip: no pink shading)
     const cold = <T extends THREE.Material>(m: T, keep = 0.38): T => {
+      keep = Math.max(keep, 0.8); // all three sets are repainted cold now // the docks set is repainted cold already (0.5.0)
       m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
         { float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(l) * vec3(0.86, 1.0, 1.04), diffuseColor.rgb, ${keep.toFixed(2)}); }`); };
       m.customProgramCacheKey = () => 'cold' + keep; return m;
@@ -119,6 +120,23 @@ export class LevelView {
       const k = c === C.PILLAR ? 0.5 : 0.28;
       caps.quad([[x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0]], [0, 1, 0], [[x0 / 4, z1 / 4], [x1 / 4, z1 / 4], [x1 / 4, z0 / 4], [x0 / 4, z0 / 4]], [k, k, k]);
     }
+    // ---- 0.5.0 built walls (Philip: "busier props/walls", more realistic): a kick plate, seams and conduit along every
+    // tall wall, steel corner guards and hazard bands round each pillar, air conditioners and switch panels here and there
+    if (has('KLW_trim')) {
+      const items: { name: string; m: THREE.Matrix4 }[] = [];
+      const M = (x: number, zz: number, ry = 0, sy = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, 0, zz), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(1, sy, 1));
+      for (const f of tallFaces) {
+        items.push({ name: 'KLW_trim', m: M(f.x, f.z) });
+        const k = (f.cx * 7 + f.cz * 3) % 3 === 0 ? -1 : (f.cx * 11 + f.cz * 5) % 7;   // not where decor.ts dresses the wall
+        if (k === 4) items.push({ name: 'KLW_ac', m: M(f.x, f.z + 0.07) });
+        else if (k === 1) items.push({ name: 'KLW_panel', m: M(f.x, f.z + 0.07) });
+      }
+      for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) if (lv.at(cx, cz) === C.PILLAR) items.push({ name: 'KLW_pillar', m: M((cx + 0.5) * CELL, (cz + 0.5) * CELL, 0, wallH / 3.2) });
+      const built = mergeParts(items);
+      grimeProps(built, swatch(z, 9, false), 'grime');
+      built.traverse(o => { if ((o as THREE.Mesh).isMesh && o.userData.eye) this.glowParts.push(o as THREE.Mesh); });
+      this.group.add(built);
+    }
     // ---- low cover blocks
     for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
       if (lv.at(cx, cz) !== C.BLOCK) continue;
@@ -145,6 +163,9 @@ export class LevelView {
       strip.position.set(0, wallH - 0.4, 0.26); g.add(strip);
       g.position.set(d.x, 0, d.z);
       this.group.add(g);
+      // a steel frame with hazard paint and rams round the opening (it stays up while the door sinks)
+      const fr = has('KLD_frame') ? buildPart('KLD_frame', { ink: 0.03 }) : null;
+      if (fr) { fr.scale.set(d.w / 2, wallH / 3.2, 1); fr.position.set(d.x, 0, d.z); grimeProps(fr, swatch(z, 9, false), 'grime'); this.group.add(fr); }
       this.doors.push({ obj: g, light: strip });
     }
     // ---- lamp pools (painted light on the floor) and fixtures
@@ -163,8 +184,12 @@ export class LevelView {
     if (!lv.boss) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.85, 48), new THREE.MeshBasicMaterial({ color: 0x40ffd0, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
       ring.rotation.x = -Math.PI / 2; ring.position.set(lv.lift.x, 0.05, lv.lift.z); this.group.add(ring); this.liftRing = ring;
-      const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.6, 0.12, 32), this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9) })));
-      plate.position.set(lv.lift.x, 0.06, lv.lift.z); this.group.add(plate);
+      const pad = has('KLX_liftPad') ? buildPart('KLX_liftPad', { ink: 0.03 }) : null;
+      if (pad) { pad.position.set(lv.lift.x, 0, lv.lift.z); grimeProps(pad, swatch(z, 9, false), 'grime'); this.group.add(pad); }
+      else {
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.6, 0.12, 32), this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9) })));
+        plate.position.set(lv.lift.x, 0.06, lv.lift.z); this.group.add(plate);
+      }
       this.liftGlow = pool(lv.lift.x, lv.lift.z, new THREE.Color(0.25, 1, 0.8), 5, 0.0);
       this.liftGlow.position.y = 0.14;
     }
@@ -181,9 +206,9 @@ export class LevelView {
     const R = this.lv.rand;
     const pick = (): string => {
       if (p.kind === 'drum') { const red = R() < 0.7; (p as any).explosive = red; return red ? 'KLX_drumRed' : 'KLX_drumBlue'; }
-      if (p.kind === 'console') return 'KLX_console';
+      if (p.kind === 'console') return R() < 0.55 && has('KLX_consoleB') ? 'KLX_consoleB' : 'KLX_console';
       if (p.kind === 'long') return z === 'docks' ? (R() < 0.5 ? 'KLX_containerA' : 'KLX_containerB') : z === 'transit' ? 'KLX_benchRow' : 'KLX_rackRow';
-      if (p.kind === 'box') return z === 'docks' && R() < 0.5 ? 'KLX_cage' : 'KLX_box';
+      if (p.kind === 'box') { const r = R(); return r < 0.3 && has('KLX_condenser') ? 'KLX_condenser' : z === 'docks' && r < 0.65 ? 'KLX_cage' : 'KLX_box'; }
       if (z === 'servers') return 'KLX_rack';
       if (z === 'transit' && p.h > 1.4) return 'KLX_kiosk';
       return p.h > 1.4 ? 'KLX_crateTall' : 'KLX_crate';
@@ -191,6 +216,10 @@ export class LevelView {
     const name = pick();
     const part = has(name) ? buildPart(name, { ink: 0.045 }) : null;
     if (part) {
+      // 0.5.0 (Philip: "the assets seem cartoony ... more realistic and authentic"): the painted zone textures go
+      // onto the Blender props: crates and containers get their painted faces box-mapped, the rest a grime layer.
+      const faces: Record<string, number> = { KLX_crate: 7, KLX_crateTall: 7, KLX_box: 7, KLX_containerA: 6, KLX_containerB: 6 };
+      grimeProps(part, swatch(z, faces[name] ?? 9, false), faces[name] ? 'box' : 'grime');
       if (p.kind === 'long' && p.d > p.w) part.rotation.y = Math.PI / 2;
       else if (p.kind !== 'long' && p.kind !== 'drum') part.rotation.y = p.rot;
       part.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.ink) { m.castShadow = true; this.glowParts.push(m); } });
@@ -255,4 +284,45 @@ export class LevelView {
     this.group.traverse(o => { const g = (o as THREE.Mesh).geometry; if (g && !g.userData.shared) g.dispose(); });
     for (const m of this.mats) m.dispose();
   }
+}
+
+/** Painted texture on a Blender prop (0.5.0). 'box': each face shows the whole painted swatch, stretched to the prop's
+ *  size (crates, containers). 'grime': the swatch's dirt and wear multiplied over the flat colours, every 1.2 m. */
+const grimeCache = new Map<string, THREE.Material>();
+function grimeProps(part: THREE.Object3D, tex: THREE.Texture, mode: 'box' | 'grime') {
+  const bb = new THREE.Box3();
+  part.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.ink) { m.geometry.computeBoundingBox(); bb.union(m.geometry.boundingBox!); } });
+  const size = bb.getSize(new THREE.Vector3()).max(new THREE.Vector3(0.01, 0.01, 0.01));
+  part.traverse(o => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || m.userData.ink || m.userData.eye) return;
+    const base = m.material as THREE.MeshToonMaterial;
+    const key = `${base.uuid}|${tex.uuid}|${mode}|${bb.min.toArray().map(v => v.toFixed(2))}|${size.toArray().map(v => v.toFixed(2))}`;
+    let mat = grimeCache.get(key) as THREE.MeshToonMaterial | undefined;
+    if (!mat) {
+      mat = base.clone();
+      // muted, like the reference: pull the flat colour towards grey and a touch darker
+      const c = mat.color, l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.lerp(new THREE.Color(l, l, l), 0.45).multiplyScalar(0.88);
+      const bmin = bb.min.clone(), bsz = size.clone();
+      mat.onBeforeCompile = sh => {
+        sh.uniforms.uTex = { value: tex }; sh.uniforms.uMin = { value: bmin }; sh.uniforms.uSize = { value: bsz };
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP; varying vec3 vON;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOP = position; vON = normal;');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uTex; uniform vec3 uMin, uSize; varying vec3 vOP; varying vec3 vON;')
+          .replace('#include <map_fragment>', `#include <map_fragment>
+          {
+            vec3 q = ${mode === 'box' ? '(vOP - uMin) / uSize' : 'vOP / 1.2'};
+            vec3 an = abs(normalize(vON)); an = pow(an, vec3(4.0)); an /= (an.x + an.y + an.z);
+            vec3 tx = texture2D(uTex, vec2(q.z, 1.0 - q.y)).rgb, ty = texture2D(uTex, q.xz).rgb, tz = texture2D(uTex, vec2(q.x, 1.0 - q.y)).rgb;
+            vec3 t = tx * an.x + ty * an.y + tz * an.z;
+            ${mode === 'box'
+              ? 'diffuseColor.rgb = mix(diffuseColor.rgb, t * 1.25 * (0.6 + 0.4 * diffuseColor.rgb / max(0.001, dot(diffuseColor.rgb, vec3(0.333)))), 0.82);'
+              : 'float g = dot(t, vec3(0.333)); diffuseColor.rgb *= 0.5 + 1.05 * g;'}
+          }`);
+      };
+      mat.customProgramCacheKey = () => 'grime-' + mode;
+      grimeCache.set(key, mat);
+    }
+    m.material = mat;
+  });
 }

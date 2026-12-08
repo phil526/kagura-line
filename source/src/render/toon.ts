@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { buildPart, GOLD, has, inkMat, modelsReady, toonMat, ZONE_PAINT, type Paint } from './models';
 import * as prim from './primitives';
+import { CourierModel, courierSource } from './courier';
+import { ramp } from './textures';
 import type { ZoneKey } from '../zones';
 
 const INK = new THREE.MeshBasicMaterial({ color: 0x0a0a10, side: THREE.BackSide });
@@ -35,6 +37,7 @@ export interface Rig {
   hair?: THREE.Group;
   neck?: THREE.Object3D;   // where the scarf hangs from
   eyes?: THREE.Mesh[];
+  model?: CourierModel;     // 0.5.0: the rigged 3D courier, posed from this stand-in
 }
 export interface FoeRig {
   root: THREE.Group; spin?: THREE.Object3D; legs: THREE.Object3D[]; turret?: THREE.Object3D; parts: THREE.Mesh[]; muzzle: THREE.Object3D; core?: THREE.Mesh; rig?: Rig;
@@ -87,7 +90,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
   add(body, 'KLH_body', o); add(torso, 'KLH_torso', o); add(head, 'KLH_head', o); add(hair, 'KLH_hair', o);
   add(armL, 'KLH_armL', o); add(armR, 'KLH_armR', o); add(foreL, 'KLH_foreL', o); add(foreR, 'KLH_foreR', o);
   add(legL, 'KLH_legL', o); add(legR, 'KLH_legR', o); add(shinL, 'KLH_shinL', o); add(shinR, 'KLH_shinR', o);
-  add(gun, 'KLH_gun', o);
+  add(gun, 'KLH_gun', { ink: ghost ? 0 : 0.018 });
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.02, 0.68); gun.add(muzzle);
   const neck = new THREE.Object3D(); neck.position.set(0, 0.56, -0.1); torso.add(neck);
   const eyes: THREE.Mesh[] = [];
@@ -100,8 +103,37 @@ export function makeHero(ghost?: THREE.Material): Rig {
     if (m.userData.eye) { m.material = (m.material as THREE.Material).clone(); eyes.push(m); return; }
     m.material = rimify(m.material as THREE.MeshToonMaterial, rim, heroFx.rim);
   });
-  return { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root), hair, neck, eyes };
+  const rig: Rig = { root, body, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, gun, muzzle, parts: collect(root), hair, neck, eyes };
+  // 0.5.0: the rigged 3D courier wears the stand-in's pose; the stand-in hides, all but its carbine
+  const src = courierSource;
+  if (src) {
+    const look = (map: THREE.Texture | null) => ghost ?? rimify(new THREE.MeshToonMaterial({ map, color: 0xffffff, gradientMap: ramp() }), rim, heroFx.rim);
+    const model = new CourierModel(src.scene, look, src.texture, ghost ? 0 : 0.012, COURIER_FACING);
+    if (model.ok) {
+      root.traverse(q => { if ((q as THREE.Mesh).isMesh && !isUnder(q, gun)) q.visible = false; });
+      root.add(model.group);
+      // the carbine leaves the stand-in's hand for the model's: a marker keeps the stand-in's grip for its aim
+      const gunRef = new THREE.Object3D(); gunRef.position.copy(gun.position); gunRef.quaternion.copy(gun.quaternion);
+      foreR.add(gunRef); foreR.remove(gun); root.add(gun); gun.scale.setScalar(0.82);
+      model.gun = gun; model.gunRef = gunRef;
+      // a worn gunmetal carbine rather than a toy one (Philip: "more realistic and authentic")
+      if (!ghost) gun.traverse(q => {
+        const m = q as THREE.Mesh;
+        if (!m.isMesh || m.userData.ink) return;
+        const mm = (m.material as THREE.MeshToonMaterial).clone();
+        const l = mm.color.r * 0.3 + mm.color.g * 0.59 + mm.color.b * 0.11;
+        mm.color.lerp(new THREE.Color(l, l, l), 0.6).multiplyScalar(0.8);
+        mm.emissive.multiplyScalar(0.45);
+        m.material = mm;
+      });
+      rig.model = model; rig.parts = [...model.meshes]; rig.eyes = [];
+    }
+  }
+  return rig;
 }
+/** Which way the generated model faces in its own file (turned so it faces +Z like the stand-in). */
+const COURIER_FACING = 0;
+function isUnder(o: THREE.Object3D, top: THREE.Object3D) { for (let x: THREE.Object3D | null = o; x; x = x.parent) if (x === top) return true; return false; }
 
 /** Pose a biped: run cycle from speed, upper body turned to the aim, both hands on the gun. */
 export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number } = {}) {
@@ -147,6 +179,7 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
     const k = Math.min(1, opts.dead * 2);
     r.body.rotation.x = -k * 1.4; r.body.position.y = 0.92 - k * 0.7;
   }
+  r.model?.sync(r);
 }
 
 export function angDiff(a: number, b: number) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
@@ -156,6 +189,8 @@ export type Look = { zone: ZoneKey; champion: boolean };
 function paintFor(type: string, look: Look): Paint {
   const z = ZONE_PAINT[look.zone];
   const p: Paint = { ...z.any, ...(z[type] ?? {}) };
+  // 0.5.0: muted, worn paint like the reference's machines (Philip: "more realistic and authentic")
+  for (const k of Object.keys(p)) { const c = new THREE.Color(p[k]!); const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.lerp(new THREE.Color(l, l, l), 0.4).multiplyScalar(0.9); p[k] = c.getHex(); }
   if (look.champion) { p.KL_Trim = GOLD; p.KL_Dark2 = 0x8a6a20; }
   return p;
 }
