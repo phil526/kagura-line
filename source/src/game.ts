@@ -12,6 +12,7 @@ import { blob } from './render/textures';
 import { audio } from './audio/audio';
 import { DEATH_RADIO, FLOOR_RADIO } from './story';
 import { POWERS, pickPower, type PowerKind, type WeaponPower } from './powers';
+const _v = new THREE.Vector3(), _m = new THREE.Vector3();
 
 export type FoeType = 'gull' | 'crawler' | 'picket' | 'hauler' | 'turret' | 'boss';
 interface FoeDef { hp: number; r: number; speed: number; score: number; surge: number }
@@ -49,7 +50,7 @@ export class Game {
   level!: Level; view!: LevelView; zone!: Zone;
   fx: Fx;
   hero: Rig; heroShadow: THREE.Mesh;
-  p = { x: 0, z: 0, vx: 0, vz: 0, hp: 100, maxHp: 100, aimYaw: 0, moveYaw: 0, roll: 0, rollCd: 0, rx: 0, rz: 0, inv: 0, fireCd: 0, pulseCd: 0, surge: 0, dead: 0, recoil: 0, power: '' as '' | WeaponPower, powerT: 0, hurtT: 0,
+  p = { x: 0, z: 0, vx: 0, vz: 0, hp: 100, maxHp: 100, aimYaw: 0, shotYaw: 0, moveYaw: 0, roll: 0, rollCd: 0, rx: 0, rz: 0, inv: 0, fireCd: 0, pulseCd: 0, surge: 0, dead: 0, recoil: 0, power: '' as '' | WeaponPower, powerT: 0, hurtT: 0,
     drone: 0, shield: 0, slip: 0, overclock: 0, magnet: 0, echo: 0, rail: 0, pulseMax: 7 };
   private droneObj: THREE.Group | null = null; private droneCd = 0; private shieldObj: THREE.Mesh | null = null;
   private echoes: { x: number; z: number; t: number; obj: THREE.Object3D }[] = [];
@@ -153,7 +154,7 @@ export class Game {
     const spawnFx = this.spawns.map(s => ({ x: s.x, z: s.z, k: 1 - s.t / 0.9, col: s.champion ? 0xffd040 : 0xff3a6a }));
     this.fx.draw(dt, this.cam, this.rounds, this.myRounds, spawnFx);
     const p = this.p;
-    let laser = 0; while (laser < 9 && !this.level.blocksShot(p.x + Math.sin(p.aimYaw) * laser, p.z + Math.cos(p.aimYaw) * laser)) laser += 0.5;
+    let laser = 0; while (laser < 9 && !this.level.blocksShot(p.x + Math.sin(p.shotYaw) * laser, p.z + Math.cos(p.shotYaw) * laser)) laser += 0.5;
     this.hfx.update(dt, this.time, p, Math.hypot(p.vx, p.vz), Math.max(0, laser - 0.8), this.hero.root.visible);
     this.amb2.update(dt, this.time, this.cam, p.x, p.z, p.roll > 0 ? 0 : Math.hypot(p.vx, p.vz), p.moveYaw);
     // the key light (and its shadow box) follows the hero
@@ -198,7 +199,8 @@ export class Game {
     if (p.powerT > 0) { p.powerT -= dt; if (p.powerT <= 0) { p.power = ''; p.rail = 0; } }
     this.updateBuffs(dt);
     const ml = Math.hypot(inp.mx, inp.mz);
-    if (Math.hypot(inp.ax, inp.az) > 0.2) p.aimYaw = Math.atan2(inp.ax, inp.az);
+    this.lastInp = inp;
+    const ay = this.aimFrom(inp); if (ay !== null) p.aimYaw = ay;
     if (ml > 0.15) p.moveYaw = Math.atan2(inp.mx, inp.mz);
     // roll
     if (inp.roll && p.roll <= 0 && p.rollCd <= 0) {
@@ -211,21 +213,72 @@ export class Game {
     if (p.roll > 0) { p.roll -= dt; vx = p.rx * 13; vz = p.rz * 13; }
     else { const sp = 6.4; p.vx += (inp.mx * sp - p.vx) * Math.min(1, dt * 14); p.vz += (inp.mz * sp - p.vz) * Math.min(1, dt * 14); vx = p.vx; vz = p.vz; }
     [p.x, p.z] = this.moveCircle(p.x, p.z, vx * dt, vz * dt, 0.42);
-    // fire
-    if (p.power === 'rail') {
-      if (inp.fire && p.roll <= 0) { p.rail += dt; if (p.rail >= 0.7) this.fireRail(); }
-      else p.rail = Math.max(0, p.rail - dt * 2);
-    } else if (inp.fire && p.roll <= 0 && p.fireCd <= 0) this.fire();
     if (inp.pulse && p.pulseCd <= 0) this.pulse();
     p.pulseMax = p.overclock > 0 ? 7 / 3 : 7; if (p.pulseCd > p.pulseMax) p.pulseCd = p.pulseMax;
     if (inp.surge && p.surge >= 100) this.surge();
     const speed = p.roll > 0 ? 0 : Math.hypot(vx, vz);
     poseBiped(this.hero, this.time, speed, p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3 });
     this.placeHero();
+    // fire: after the pose, so the shot leaves this frame's muzzle along this frame's aim
+    { const m = this.hero.muzzle.getWorldPosition(_m); this.gunY = m.y; p.shotYaw = this.shotYaw(m); }
+    if (p.power === 'rail') {
+      if (inp.fire && p.roll <= 0) { p.rail += dt; if (p.rail >= 0.7) this.fireRail(); }
+      else p.rail = Math.max(0, p.rail - dt * 2);
+    } else if (inp.fire && p.roll <= 0 && p.fireCd <= 0) this.fire();
     // blink while invulnerable after a hit
     this.hero.root.visible = !(p.hurtT > 0 && Math.floor(this.time * 20) % 2 === 0);
   }
   private placeHero() { this.hero.root.position.set(this.p.x, 0, this.p.z); this.heroShadow.position.set(this.p.x, 0.04, this.p.z); }
+
+  // ---------------------------------------------------------------- aim
+  private lastInp: PlayerInput | null = null;
+  private gunY = 1.7;
+  /** A screen point to the flat plane at height gy (null if the ray misses it). */
+  private screenToPlane(x: number, y: number, gy: number): { x: number; z: number } | null {
+    const c = this.cam; if (!c) return null;
+    const v = _v.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1, 0.5).unproject(c);
+    const d = v.sub(c.position).normalize();
+    if (d.y > -1e-4) return null;
+    const t = (gy - c.position.y) / d.y;
+    return { x: c.position.x + d.x * t, z: c.position.z + d.z * t };
+  }
+  /** World point to screen pixels. */
+  private toScreen(x: number, y: number, z: number): [number, number] {
+    const v = _v.set(x, y, z).project(this.cam);
+    return [((v.x + 1) / 2) * window.innerWidth, ((1 - v.y) / 2) * window.innerHeight];
+  }
+  /** The body's aim from the input. Sticks and arrow keys are screen directions and go through the camera,
+   *  so the hero faces the way the stick points on screen at every angle; the mouse gives a point to face. */
+  private aimFrom(inp: PlayerInput): number | null {
+    const p = this.p;
+    if (inp.aimMode !== 'p' && Math.hypot(inp.ax, inp.az) <= 0.2) return null;
+    if (inp.aimMode === 'w' || !this.cam) return Math.atan2(inp.ax, inp.az);
+    let sx: number, sy: number;
+    if (inp.aimMode === 'p') { sx = inp.px; sy = inp.py; }
+    else { const l = Math.hypot(inp.ax, inp.az); [sx, sy] = this.toScreen(p.x, this.gunY, p.z); sx += (inp.ax / l) * 300; sy += (inp.az / l) * 300; }
+    const hit = this.screenToPlane(sx, sy, this.gunY);
+    if (!hit) return Math.atan2(inp.ax, inp.az);
+    const dx = hit.x - p.x, dz = hit.z - p.z;
+    return Math.hypot(dx, dz) < 0.05 ? null : Math.atan2(dx, dz);
+  }
+  /** The shot's own heading from the muzzle: on screen the round runs exactly the way the stick points,
+   *  or straight through the cursor. Falls back to the body's aim when the target is too close to the gun. */
+  private shotYaw(m: THREE.Vector3): number {
+    const p = this.p, inp = this.lastInp;
+    if (!this.cam || !inp || inp.aimMode === 'w') return p.aimYaw;
+    let hit: { x: number; z: number } | null;
+    if (inp.aimMode === 'p') {
+      hit = this.screenToPlane(inp.px, inp.py, m.y);
+      if (!hit || Math.hypot(hit.x - p.x, hit.z - p.z) < Math.hypot(m.x - p.x, m.z - p.z) + 0.8) return p.aimYaw;
+    } else {
+      const l = Math.hypot(inp.ax, inp.az); if (l <= 0.2) return p.aimYaw;
+      const [sx, sy] = this.toScreen(m.x, m.y, m.z);
+      hit = this.screenToPlane(sx + (inp.ax / l) * 300, sy + (inp.az / l) * 300, m.y);
+      if (!hit) return p.aimYaw;
+    }
+    const y = Math.atan2(hit.x - m.x, hit.z - m.z);
+    return Math.abs(angDiff(y, p.aimYaw)) < 0.7 ? y : p.aimYaw;
+  }
 
   private fire() {
     const p = this.p;
@@ -234,7 +287,7 @@ export class Game {
     const m = new THREE.Vector3(); this.hero.muzzle.getWorldPosition(m);
     const angs = p.power === 'spread' ? [-0.18, 0, 0.18] : [(Math.random() - 0.5) * 0.04];
     for (const a of angs) {
-      const yaw = p.aimYaw + a, s = 36;
+      const yaw = p.shotYaw + a, s = 36;
       const pw = p.power;
       this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s, vz: Math.cos(yaw) * s, r: 0.18, dmg: pw === 'pierce' ? 14 : 10, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
         col: pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xffe070, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
@@ -248,7 +301,7 @@ export class Game {
   private fireRail() {
     const p = this.p; p.rail = 0; p.recoil = 1.6; this.shake = Math.max(this.shake, 0.55);
     const m = new THREE.Vector3(); this.hero.muzzle.getWorldPosition(m);
-    const dx = Math.sin(p.aimYaw), dz = Math.cos(p.aimYaw);
+    const dx = Math.sin(p.shotYaw), dz = Math.cos(p.shotYaw);
     let len = 0; while (len < 30 && !this.level.blocksShot(m.x + dx * len, m.z + dz * len)) len += 0.25;
     for (const f of this.foes) {
       if (f.dead || f.enter > 0) continue;
