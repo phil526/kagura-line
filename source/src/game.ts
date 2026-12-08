@@ -49,7 +49,7 @@ export class Game {
   scene = new THREE.Scene();
   level!: Level; view!: LevelView; zone!: Zone;
   fx: Fx;
-  hero: Rig; heroShadow: THREE.Mesh;
+  hero: Rig; heroShadow: THREE.Mesh; heroContact: THREE.Mesh;
   p = { x: 0, z: 0, vx: 0, vz: 0, hp: 100, maxHp: 100, aimYaw: 0, shotYaw: 0, moveYaw: 0, roll: 0, rollCd: 0, rx: 0, rz: 0, inv: 0, fireCd: 0, pulseCd: 0, surge: 0, dead: 0, recoil: 0, power: '' as '' | WeaponPower, powerT: 0, hurtT: 0,
     drone: 0, shield: 0, slip: 0, overclock: 0, magnet: 0, echo: 0, rail: 0, pulseMax: 7 };
   private droneObj: THREE.Group | null = null; private droneCd = 0; private shieldObj: THREE.Mesh | null = null;
@@ -79,6 +79,7 @@ export class Game {
     for (let i = 0; i < nLights; i++) { const l = new THREE.PointLight(0xffffff, 0, 15, 1.6); this.scene.add(l); this.lights.push(l); }
     this.hero = makeHero(); this.hero.root.scale.setScalar(1.25); this.scene.add(this.hero.root);
     this.heroShadow = this.shadow(1.6);
+    this.heroContact = this.shadow(0.95); this.heroContact.position.y = 0.045;   // 0.5.1: dark core right under the boots
     this.hfx = new HeroFx(this.scene, this.hero);
     this.amb2 = new Ambient(this.scene);
     if (quality === 'high') {
@@ -161,7 +162,7 @@ export class Game {
     this.key.position.set(p.x - 6, 20, p.z + 8); this.key.target.position.set(p.x, 0, p.z);
     // low health: the jacket sparks and smokes
     if (p.dead === 0 && p.hp < p.maxHp * 0.3 && Math.random() < dt * 6) { this.fx.sparksAt(p.x, 1.4, p.z, 2, 0xffa040, 3); if (Math.random() < 0.4) this.fx.puff(p.x, 1.6, p.z, 0.5); }
-    heroFx.rim.value = 0.8 + (this.hfx.surgeT > 0 ? 1.2 : 0) + (p.hp < p.maxHp * 0.3 ? Math.max(0, Math.sin(this.time * 9)) * 0.6 : 0);
+    heroFx.rim.value = 0.45 + (this.hfx.surgeT > 0 ? 1.2 : 0) + (p.hp < p.maxHp * 0.3 ? Math.max(0, Math.sin(this.time * 9)) * 0.6 : 0);
   }
   lampK = 1;
 
@@ -229,7 +230,7 @@ export class Game {
     // blink while invulnerable after a hit
     this.hero.root.visible = !(p.hurtT > 0 && Math.floor(this.time * 20) % 2 === 0);
   }
-  private placeHero() { this.hero.root.position.set(this.p.x, 0, this.p.z); this.heroShadow.position.set(this.p.x, 0.04, this.p.z); }
+  private placeHero() { this.hero.root.position.set(this.p.x, 0, this.p.z); this.heroShadow.position.set(this.p.x, 0.04, this.p.z); this.heroContact.position.set(this.p.x, 0.045, this.p.z); this.heroContact.visible = this.heroShadow.visible && this.p.roll <= 0; }
 
   // ---------------------------------------------------------------- aim
   private lastInp: PlayerInput | null = null;

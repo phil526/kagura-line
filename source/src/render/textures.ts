@@ -72,3 +72,28 @@ export function ramp(): THREE.Texture {
   rampTex.minFilter = rampTex.magFilter = THREE.NearestFilter; rampTex.needsUpdate = true;
   return rampTex;
 }
+
+/** 0.5.1 contact shadows: a soft dark rectangle (under props) and a 1D falloff (floor along wall bases). */
+let aoRectTex: THREE.Texture | null = null, aoEdgeTex: THREE.Texture | null = null;
+export function aoRect(): THREE.Texture {
+  if (aoRectTex) return aoRectTex;
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
+  const im = g.createImageData(64, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const e = (v: number) => Math.min(1, Math.min(v, 63 - v) / 14);
+    const a = e(x) * e(y); const k = a * a * (3 - 2 * a);
+    const i = (y * 64 + x) * 4; im.data[i] = im.data[i + 1] = im.data[i + 2] = 0; im.data[i + 3] = Math.round(k * 255);
+  }
+  g.putImageData(im, 0, 0);
+  aoRectTex = new THREE.CanvasTexture(c);
+  return aoRectTex;
+}
+export function aoEdge(): THREE.Texture {
+  if (aoEdgeTex) return aoEdgeTex;
+  const c = document.createElement('canvas'); c.width = 64; c.height = 4; const g = c.getContext('2d')!;
+  const im = g.createImageData(64, 4);
+  for (let x = 0; x < 64; x++) { const t = 1 - x / 63; const k = t * t * t; for (let y = 0; y < 4; y++) { const i = (y * 64 + x) * 4; im.data[i + 3] = Math.round(k * 255); } }
+  g.putImageData(im, 0, 0);
+  aoEdgeTex = new THREE.CanvasTexture(c); aoEdgeTex.wrapS = aoEdgeTex.wrapT = THREE.ClampToEdgeWrapping;
+  return aoEdgeTex;
+}

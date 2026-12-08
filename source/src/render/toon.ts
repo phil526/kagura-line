@@ -71,6 +71,45 @@ function rimify(m: THREE.MeshToonMaterial, rim: THREE.Color, k: { value: number 
 export const heroFx = { rim: { value: 0.9 } };
 
 /**
+ * 0.5.1 (Philip picked idea 1: "real light on the courier"): his own key light from the follow spotlight above him,
+ * through a three-tone ramp (lit, half-tone, shadow) with a soft terminator and a darker core-shadow band where the
+ * light turns away, and less flat ambient, so the 3D model reads as solid rather than evenly lit.
+ * The game sets the direction (view space) and colour each frame.
+ */
+export const heroLight = { dir: { value: new THREE.Vector3(0, 1, 0) }, col: { value: new THREE.Color(1.15, 1.08, 0.98) }, amb: { value: 0.32 } };
+let keyRampTex: THREE.Texture | null = null;
+function keyRamp(): THREE.Texture {
+  if (keyRampTex) return keyRampTex;
+  const N = 64, d = new Uint8Array(N * 4);
+  const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < N; i++) {
+    const u = i / (N - 1);   // dot(normal, light) * 0.5 + 0.5
+    const key = sm(0.47, 0.53, u) * 0.55 + sm(0.76, 0.8, u) * 0.4;                    // shadow | half-tone | lit
+    const core = 1 - 0.5 * sm(0.3, 0.42, u) * (1 - sm(0.44, 0.5, u));                 // a darker band before the terminator
+    d[i * 4] = Math.round(key * 255); d[i * 4 + 1] = Math.round(core * 255); d[i * 4 + 2] = 0; d[i * 4 + 3] = 255;
+  }
+  keyRampTex = new THREE.DataTexture(d, N, 1, THREE.RGBAFormat);
+  keyRampTex.minFilter = keyRampTex.magFilter = THREE.LinearFilter; keyRampTex.needsUpdate = true;
+  return keyRampTex;
+}
+function courierShade(m: THREE.MeshToonMaterial): THREE.MeshToonMaterial {
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, r) => {
+    prev.call(m, sh, r);
+    sh.uniforms.uKeyDir = heroLight.dir; sh.uniforms.uKeyCol = heroLight.col; sh.uniforms.uAmbK = heroLight.amb; sh.uniforms.uKeyRamp = { value: keyRamp() };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uKeyDir, uKeyCol; uniform float uAmbK; uniform sampler2D uKeyRamp;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      {
+        vec2 kr = texture2D(uKeyRamp, vec2(clamp(dot(normal, uKeyDir) * 0.5 + 0.5, 0.01, 0.99), 0.5)).rg;
+        reflectedLight.indirectDiffuse *= uAmbK * kr.g;
+        reflectedLight.directDiffuse = reflectedLight.directDiffuse * 0.5 + diffuseColor.rgb * uKeyCol * kr.r * 1.25;
+      }`);
+  };
+  m.customProgramCacheKey = () => 'courier-key';
+  return m;
+}
+
+/**
  * The stand-in hero: a courier in an orange jacket, olive cargo trousers, goggles on the forehead and a red scarf
  * (as in the title painting). Philip will design his own hero; this one holds the place.
  */
@@ -107,7 +146,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
   // 0.5.0: the rigged 3D courier wears the stand-in's pose; the stand-in hides, all but its carbine
   const src = courierSource;
   if (src) {
-    const look = (map: THREE.Texture | null) => ghost ?? rimify(new THREE.MeshToonMaterial({ map, color: 0xffffff, gradientMap: ramp() }), rim, heroFx.rim);
+    const look = (map: THREE.Texture | null) => ghost ?? courierShade(rimify(new THREE.MeshToonMaterial({ map, color: 0xffffff, gradientMap: ramp() }), rim, heroFx.rim));
     const model = new CourierModel(src.scene, look, src.texture, ghost ? 0 : 0.012, COURIER_FACING);
     if (model.ok) {
       root.traverse(q => { if ((q as THREE.Mesh).isMesh && !isUnder(q, gun)) q.visible = false; });

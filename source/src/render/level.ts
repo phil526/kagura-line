@@ -1,7 +1,7 @@
 // Turns a Level into meshes: painted floors, walls, cover, props, doors, lamps and the lift.
 import * as THREE from 'three';
 import { C, CELL, type Level, type Prop } from '../world';
-import { glow, swatch } from './textures';
+import { aoEdge, aoRect, blob as blobTex, glow, swatch } from './textures';
 import { buildPart, has, mergeParts } from './models';
 import { zoneDecor, type Decor } from './decor';
 
@@ -97,6 +97,33 @@ export class LevelView {
       const cs = [[corner(0, 1), x0, z1], [corner(1, 1), x1, z1], [corner(1, 0), x1, z0], [corner(0, 0), x0, z0]].map(([v, x, zz]) => lit((v as number[]).map(q => q * tint), x as number, zz as number));
       const t = lv.floorTex[cz * W + cx] - 1;
       floors[t].quad([[x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0]], [0, 1, 0], [[x0 / FS, z1 / FS], [x1 / FS, z1 / FS], [x1 / FS, z0 / FS], [x0 / FS, z0 / FS]], cs);
+    }
+    // ---- 0.5.1 contact shadows (Philip picked idea 3): a dark falloff on the floor along every wall, pillar and
+    // cover block, so they sit in the floor instead of on it (the corners, where two strips meet, go darkest)
+    {
+      const pos: number[] = [], uv: number[] = [], AO = 0.85, Y = 0.022;
+      const dark = (k: number) => solidish(k) || k === C.BLOCK;
+      const strip = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number) => {
+        // edge a-b on the floor, falling off along (nx, nz) into the cell
+        const cx2 = ax + nx * AO, cz2 = az + nz * AO, dx2 = bx + nx * AO, dz2 = bz + nz * AO;
+        pos.push(ax, Y, az, bx, Y, bz, dx2, Y, dz2, ax, Y, az, dx2, Y, dz2, cx2, Y, cz2);
+        uv.push(0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0);
+      };
+      for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
+        const c = lv.at(cx, cz);
+        if (dark(c) || c === C.VOID) continue;
+        const x0 = cx * CELL, x1 = x0 + CELL, z0 = cz * CELL, z1 = z0 + CELL;
+        if (dark(lv.at(cx, cz - 1))) strip(x0, z0, x1, z0, 0, 1);
+        if (dark(lv.at(cx, cz + 1))) strip(x1, z1, x0, z1, 0, -1);
+        if (dark(lv.at(cx - 1, cz))) strip(x0, z1, x0, z0, 1, 0);
+        if (dark(lv.at(cx + 1, cz))) strip(x1, z0, x1, z1, -1, 0);
+      }
+      if (pos.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        const m = new THREE.Mesh(g, this.m(new THREE.MeshBasicMaterial({ map: aoEdge(), color: 0x000000, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide })));
+        m.renderOrder = 0; this.group.add(m);
+      }
     }
     // ---- walls: faces towards the floor; walls on the camera side of a room are kept low so they don't hide it
     const WS = 3.2;
@@ -202,6 +229,14 @@ export class LevelView {
     const z = this.lv.zone.key;
     const g = new THREE.Group();
     g.position.set(p.x, 0, p.z);
+    // 0.5.1 contact shadow: a soft dark footprint a little wider than the prop
+    {
+      const round = p.kind === 'drum';
+      const ao = new THREE.Mesh(new THREE.PlaneGeometry(p.w + 0.8, p.d + 0.8), this.m(new THREE.MeshBasicMaterial({ map: round ? blobTex() : aoRect(), color: 0x000000, transparent: true, opacity: round ? 0.9 : 0.72, depthWrite: false })));
+      ao.rotation.x = -Math.PI / 2; ao.position.y = 0.024;
+      if (p.kind !== 'long' && !round) ao.rotation.z = p.rot;
+      g.add(ao);
+    }
     // the Blender props (0.2.0), picked to suit the zone
     const R = this.lv.rand;
     const pick = (): string => {
