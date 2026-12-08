@@ -63,6 +63,18 @@ export class Ambient {
     this.ps = { splash: [], steam: [], dust: [], paper: [] };
   }
 
+  /** 0.7.0: the effects layer, for water thrown up by feet and blasts. */
+  fx?: { spray(x: number, z: number, n: number, power?: number): void };
+  /** 0.7.0 (VFX ideas 4 and 7): a blast clears the rain round it for a moment, shoves the steam and dust, and throws
+   *  water up off the wet decks and any puddle it lands in. */
+  blast(x: number, z: number, size: number) {
+    const r = 3 + size * 3;
+    for (const d of this.drops) { const dx = d.x - x, dz = d.z - z, l = Math.hypot(dx, dz); if (l < r && l > 0.01) { d.x = x + (dx / l) * r; d.z = z + (dz / l) * r; } }
+    for (const list of [this.ps.steam, this.ps.dust, this.ps.paper]) for (const p of list) { const dx = p.x - x, dz = p.z - z, l = Math.hypot(dx, dz); if (l < r * 1.5 && l > 0.01) { p.vx += (dx / l) * 6 * size; p.vz += (dz / l) * 6 * size; } }
+    const wet = this.zone === 'docks' || this.puddles.some(p => Math.hypot(p.x - x, p.z - z) < p.r + size * 1.5);
+    if (wet && this.fx) this.fx.spray(x, z, Math.round(14 * size), 1.2 + size * 0.4);
+  }
+
   /** A mark on the floor: 0 scorch, 1 scuff, 2 footprints, 3 rubble. */
   mark(kind: number, x: number, z: number, size: number, rot = Math.random() * 6.28) {
     const i = this.markN % this.markMax;
@@ -102,7 +114,9 @@ export class Ambient {
     // scraps of paper blowing across (docks and transit)
     if (this.zone !== 'servers' && this.ps.paper.length < 10 && Math.random() < dt * 1.2) this.ps.paper.push({ x: hx - 16, y: 0.3 + Math.random() * 1.5, z: hz + (Math.random() - 0.5) * 18, vx: 4 + Math.random() * 3, vy: 0, vz: (Math.random() - 0.5) * 2, life: 9, max: 9, s: 0.22, rot: Math.random() * 6, vr: 4 + Math.random() * 6 });
     // wet footprints behind the hero on the docks
-    if (this.zone === 'docks' && moving > 2) { this.stepT -= dt; if (this.stepT <= 0) { this.stepT = 0.3; this.stepSide *= -1; this.mark(2, hx + Math.cos(moveYaw) * 0.12 * this.stepSide, hz - Math.sin(moveYaw) * 0.12 * this.stepSide, 0.55, moveYaw); } }
+    if (this.zone === 'docks' && moving > 2) { this.stepT -= dt; if (this.stepT <= 0) { this.stepT = 0.3; this.stepSide *= -1; this.mark(2, hx + Math.cos(moveYaw) * 0.12 * this.stepSide, hz - Math.sin(moveYaw) * 0.12 * this.stepSide, 0.55, moveYaw); this.fx?.spray(hx + Math.cos(moveYaw) * 0.12 * this.stepSide, hz - Math.sin(moveYaw) * 0.12 * this.stepSide, 3, 0.5); } }
+    // 0.7.0 (idea 7): splashing through puddles anywhere
+    else if (moving > 2 && this.fx && this.puddles.some(p => Math.hypot(p.x - hx, p.z - hz) < p.r)) { this.stepT -= dt; if (this.stepT <= 0) { this.stepT = 0.28; this.fx.spray(hx, hz, 4, 0.6); } }
     // draw
     this.splash.begin(); this.steam.begin(); this.dust.begin(); this.paper.begin();
     const step = (list: P[], f: (p: P, k: number) => void, drag = 1) => {

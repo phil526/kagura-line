@@ -23,6 +23,29 @@ export class Hud {
   private bannerT = 0;
   private bossName = '';
   private calls: HTMLElement[] = [];
+  private inkC: HTMLCanvasElement | null = null; private inkOn = false; private inkSeed: number[] = [];
+  /** 0.7.0 (VFX idea 9): an ink-splash frame: dark speed lines bursting from the moment and a quick colour flash. */
+  private drawInk(g: Game) {
+    const ink = g.ink;
+    if (!ink) { if (this.inkOn && this.inkC) { this.inkC.getContext('2d')!.clearRect(0, 0, this.inkC.width, this.inkC.height); this.inkC.style.opacity = '0'; } this.inkOn = false; return; }
+    if (!this.inkC) { const c = document.createElement('canvas'); c.id = 'inkfx'; const gc = document.getElementById('game'); if (gc) gc.after(c); else document.body.appendChild(c); this.inkC = c; }
+    const c = this.inkC, W = Math.round(innerWidth / 2), H = Math.round(innerHeight / 2);
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    if (!this.inkOn || ink.t < 0.02) this.inkSeed = Array.from({ length: 34 }, () => Math.random());
+    this.inkOn = true; c.style.opacity = '1';
+    const x2 = c.getContext('2d')!, k = ink.t / ink.life, [sx, sy] = g.screenOf(ink.x, 1.2, ink.z), cx = sx / 2, cy = sy / 2;
+    x2.clearRect(0, 0, W, H);
+    // the colour flash, strongest at once and gone by half way
+    x2.globalAlpha = Math.max(0, 0.22 * (1 - k * 2)); x2.fillStyle = ink.col; x2.fillRect(0, 0, W, H);
+    // dark ink wedges from just outside the action to past the frame edge
+    x2.globalAlpha = 0.75 * (1 - k); x2.fillStyle = '#07080c';
+    const R = Math.hypot(W, H), r0 = (70 + k * 90) * (H / 360);
+    for (let i = 0; i < this.inkSeed.length; i++) {
+      const a = (i / this.inkSeed.length) * Math.PI * 2 + this.inkSeed[i] * 0.15, w = 0.008 + this.inkSeed[(i + 7) % this.inkSeed.length] * 0.022, r1 = r0 * (1 + this.inkSeed[(i + 3) % this.inkSeed.length] * 0.8);
+      x2.beginPath(); x2.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); x2.lineTo(cx + Math.cos(a - w) * R, cy + Math.sin(a - w) * R); x2.lineTo(cx + Math.cos(a + w) * R, cy + Math.sin(a + w) * R); x2.closePath(); x2.fill();
+    }
+    x2.globalAlpha = 1;
+  }
   /** 0.6.0: the short words that float up off the fight (PERFECT DODGE, WEAK POINT, FINISHER...). */
   private drawCallouts(g: Game) {
     while (this.calls.length < 5) { const d = document.createElement('div'); d.className = 'callout'; this.root.appendChild(d); this.calls.push(d); }
@@ -139,6 +162,7 @@ export class Hud {
     $('bossbar').style.opacity = b && !b.dead ? '1' : '0'; this.root.classList.toggle('boss', !!b && !b.dead);
     if (b) { ($('bossfill') as HTMLElement).style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`; const nm = b.mini ?? 'WARDEN CORE'; if (this.bossName !== nm) { this.bossName = nm; $('bossbar').firstElementChild!.textContent = nm; } }
     this.drawCallouts(g);
+    this.drawInk(g);
     // radio typing
     if (this.radioText) {
       this.radioShown = Math.min(this.radioText.length, this.radioShown + dt * 55);
