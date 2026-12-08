@@ -21,8 +21,8 @@ void main(){
   c.r = texture2D(tScene, uv + off).r;
   c.g = texture2D(tScene, uv).g;
   c.b = texture2D(tScene, uv - off).b;
-  c = max(c, 0.0);
-  c += texture2D(tBloom, uv).rgb * uBloom;
+  c = clamp(c, 0.0, 32.0);
+  c += clamp(texture2D(tBloom, uv).rgb, 0.0, 16.0) * uBloom;
   c = c * (1.0 + c / 4.0) / (1.0 + c); // soft shoulder
   c = pow(c, vec3(1.0 / 2.2)); // linear -> screen
   // grade (in screen space)
@@ -41,14 +41,14 @@ void main(){
 
 const BRIGHT = `
 precision highp float; varying vec2 vUv; uniform sampler2D tSrc; uniform float uThr;
-void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(uThr, uThr + 0.6, l), 1.0); }`;
+void main(){ vec3 c = clamp(texture2D(tSrc, vUv).rgb, 0.0, 16.0); float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(uThr, uThr + 0.6, l), 1.0); }`;
 const BLUR = `
 precision highp float; varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uDir;
 void main(){
   vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270;
   c += texture2D(tSrc, vUv + uDir * 1.3846154).rgb * 0.3162162; c += texture2D(tSrc, vUv - uDir * 1.3846154).rgb * 0.3162162;
   c += texture2D(tSrc, vUv + uDir * 3.2307692).rgb * 0.0702703; c += texture2D(tSrc, vUv - uDir * 3.2307692).rgb * 0.0702703;
-  gl_FragColor = vec4(c, 1.0);
+  gl_FragColor = vec4(clamp(c, 0.0, 16.0), 1.0);
 }`;
 
 export class Post {

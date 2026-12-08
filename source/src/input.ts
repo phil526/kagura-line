@@ -251,7 +251,7 @@ export class Input {
     let inp = this.merge(this.keyboard(), this.touch());
     for (const p of this.pads()) inp = this.merge(inp, this.padInput(p));
     // Firing with no aim given (fire key, touch tap, trigger): aim at the nearest foe.
-    if (!inp.aimed || Math.hypot(inp.ax, inp.az) < 0.3) {
+    if (!inp.aimed) {
       const f = this.nearestFoe();
       if (f && (inp.fire || !this.mouseActive)) { inp.ax = f[0]; inp.az = f[1]; }
       else if (Math.hypot(inp.mx, inp.mz) > 0.2) { const l = Math.hypot(inp.mx, inp.mz); inp.ax = inp.mx / l; inp.az = inp.mz / l; }
