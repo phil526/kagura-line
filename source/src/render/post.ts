@@ -10,9 +10,18 @@ uniform float uBloom;
 uniform float uTime, uGrain, uHurt, uSat;
 uniform vec3 uLift, uGain;
 uniform vec2 uRes, uFocus;
+uniform vec4 uWave[4]; uniform vec4 uShim[4];
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main(){
   vec2 uv = vUv;
+  // 0.7.0 (VFX idea 4): blast shockwaves bend the picture in a travelling ring; heat shimmers over the spot after
+  vec2 asp = vec2(uRes.x / uRes.y, 1.0);
+  for (int i = 0; i < 4; i++) {
+    vec4 w = uWave[i];
+    if (w.w > 0.0) { vec2 dv = (uv - w.xy) * asp; float dl = length(dv) + 1e-5; float ring = exp(-pow((dl - w.z) / 0.03, 2.0)); uv -= (dv / dl) / asp * ring * w.w * 0.025; }
+    vec4 h = uShim[i];
+    if (h.w > 0.0) { vec2 dv = (uv - h.xy) * asp; float f = 1.0 - smoothstep(0.0, h.z, length(dv)); uv += vec2(sin(uv.y * 160.0 + uTime * 28.0), cos(uv.x * 140.0 + uTime * 23.0)) * 0.0022 * f * h.w; }
+  }
   vec2 d = uv - 0.5;
   float r2 = dot(d, d);
   // a slight lens fringe at the edges
@@ -89,7 +98,7 @@ export class Post {
     this.target.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VS, fragmentShader: FS, depthTest: false, depthWrite: false,
-      uniforms: { tScene: { value: this.target.texture }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uHurt: { value: 0 }, uSat: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) }, uFocus: { value: new THREE.Vector2(0.5, 0.5) } },
+      uniforms: { tScene: { value: this.target.texture }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uHurt: { value: 0 }, uSat: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) }, uFocus: { value: new THREE.Vector2(0.5, 0.5) }, uWave: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uShim: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) } },
     });
     const opt = { type: THREE.HalfFloatType, depthBuffer: false } as const;
     this.bA = new THREE.WebGLRenderTarget(4, 4, opt);
@@ -110,6 +119,11 @@ export class Post {
   }
   private pass(m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget) {
     this.quad.material = m; this.renderer.setRenderTarget(to); this.renderer.render(this.sc, this.cam);
+  }
+  /** 0.7.0: up to four shockwaves and four shimmers, each (u, v, radius in screen heights, strength). */
+  distort(waves: number[][], shims: number[][]) {
+    const W = this.mat.uniforms.uWave.value as THREE.Vector4[], S = this.mat.uniforms.uShim.value as THREE.Vector4[];
+    for (let i = 0; i < 4; i++) { const w = waves[i], h = shims[i]; if (w) W[i].set(w[0], w[1], w[2], w[3]); else W[i].set(0, 0, 0, 0); if (h) S[i].set(h[0], h[1], h[2], h[3]); else S[i].set(0, 0, 0, 0); }
   }
   focus(u: number, v: number) { this.mat.uniforms.uFocus.value.set(u, v); }
   grade(lift: number[], gain: number[], sat: number) { this.mat.uniforms.uLift.value.set(lift[0], lift[1], lift[2]); this.mat.uniforms.uGain.value.set(gain[0], gain[1], gain[2]); this.mat.uniforms.uSat.value = sat; }

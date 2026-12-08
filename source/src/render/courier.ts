@@ -289,7 +289,7 @@ export class CourierModel {
       mat.customProgramCacheKey = () => 'courier-flat-' + mode;
       const c = new THREE.SkinnedMesh(m.geometry, mat);
       c.bind(m.skeleton, m.bindMatrix);
-      c.frustumCulled = false; c.userData.ink = true; c.renderOrder = mode === 'shadow' ? 1 : 0;
+      c.frustumCulled = false; c.userData.ink = true; c.userData.flat = true; c.renderOrder = mode === 'shadow' ? 1 : 0;
       c.position.copy(m.position); c.quaternion.copy(m.quaternion); c.scale.copy(m.scale);
       m.parent!.add(c); out.push(c);
     }

@@ -195,3 +195,5 @@ body.slip #game { filter: saturate(.55) hue-rotate(18deg) contrast(1.08); }
 @keyframes rstatic { 0% { transform: translateX(0); } 50% { transform: translateX(1px); opacity: .85; } }
 /* 0.6.0 combat callouts: short words that float up off the fight */
 .callout { position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap; font: italic 800 15px/1 var(--sans); letter-spacing: 2px; text-shadow: 2px 2px 0 #000, 0 0 10px rgba(0,0,0,.6); opacity: 0; will-change: transform, opacity; z-index: 3; }
+/* 0.7.0 ink-splash frames (finishers, Overdrive, perfect dodges): under the HUD, over the game */
+#inkfx { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; opacity: 0; }

@@ -83,7 +83,7 @@ export const heroLight = {
   dir: { value: new THREE.Vector3(0, 1, 0) }, col: { value: new THREE.Color(1.15, 1.08, 0.98) }, amb: { value: 0.32 },
   // 0.5.2: a cool bounce on his dark side (idea 4), a stepped sheen (idea 5), moving shadows of the hanging lamps and
   // cables over him (idea 7: a gobo pattern in world space, the same one the floor pool under him uses)
-  bounce: { value: new THREE.Color(0.1, 0.16, 0.22) }, sheen: { value: 0.32 }, gobo: { value: null as THREE.Texture | null }, goboOff: { value: new THREE.Vector2() },
+  bounce: { value: new THREE.Color(0.1, 0.16, 0.22) }, sheen: { value: 0.32 }, dissolve: { value: 0 }, gobo: { value: null as THREE.Texture | null }, goboOff: { value: new THREE.Vector2() },
 };
 let keyRampTex: THREE.Texture | null = null;
 function keyRamp(): THREE.Texture {
@@ -104,12 +104,15 @@ function courierShade(m: THREE.MeshToonMaterial): THREE.MeshToonMaterial {
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     prev.call(m, sh, r);
-    Object.assign(sh.uniforms, { uKeyDir: heroLight.dir, uKeyCol: heroLight.col, uAmbK: heroLight.amb, uKeyRamp: { value: keyRamp() }, uBounce: heroLight.bounce, uSheen: heroLight.sheen, uGobo: heroLight.gobo, uGoboOff: heroLight.goboOff });
+    Object.assign(sh.uniforms, { uKeyDir: heroLight.dir, uKeyCol: heroLight.col, uAmbK: heroLight.amb, uKeyRamp: { value: keyRamp() }, uBounce: heroLight.bounce, uSheen: heroLight.sheen, uGobo: heroLight.gobo, uGoboOff: heroLight.goboOff, uDiss: heroLight.dissolve });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vKW;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvKW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uKeyDir, uKeyCol, uBounce; uniform float uAmbK, uSheen; uniform sampler2D uKeyRamp, uGobo; uniform vec2 uGoboOff; varying vec3 vKW;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uKeyDir, uKeyCol, uBounce; uniform float uAmbK, uSheen, uDiss; uniform sampler2D uKeyRamp, uGobo; uniform vec2 uGoboOff; varying vec3 vKW;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       {
+        // 0.7.0 (VFX idea 10): on death he comes apart in small blocks, a lit edge running ahead of the gaps
+        float dh = fract(sin(dot(floor(vKW * 14.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.85 + clamp(1.9 - vKW.y, 0.0, 1.9) * 0.08;
+        if (uDiss > 0.0 && dh < uDiss) discard;
         float nl = dot(normal, uKeyDir);
         vec2 kr = texture2D(uKeyRamp, vec2(clamp(nl * 0.5 + 0.5, 0.01, 0.99), 0.5)).rg;
         float gobo = mix(1.0, texture2D(uGobo, vKW.xz / 7.0 + uGoboOff).r, 0.7);
@@ -121,9 +124,10 @@ function courierShade(m: THREE.MeshToonMaterial): THREE.MeshToonMaterial {
         float sp = smoothstep(0.86, 0.9, dot(normal, hv)) * gobo;
         float shiny = 0.35 + 0.65 * smoothstep(0.25, 0.6, dot(diffuseColor.rgb, vec3(0.333)));
         reflectedLight.directDiffuse += uKeyCol * sp * shiny * uSheen;   // toon has no specular term: add it as light
+        if (uDiss > 0.0 && dh < uDiss + 0.07) reflectedLight.directDiffuse += vec3(0.5, 0.9, 1.0) * 3.0;
       }`);
   };
-  m.customProgramCacheKey = () => 'courier-key2';
+  m.customProgramCacheKey = () => 'courier-key3';
   return m;
 }
 

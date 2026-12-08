@@ -16,7 +16,7 @@ import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -248,6 +248,20 @@ function frame(now: number) {
     camera.updateMatrixWorld();
     stage.update(camera, p.x, p.z, game.alarm, true);
     post.focus(stage.center.x, stage.center.y);
+    // 0.7.0 (VFX idea 4): the newest blasts' shockwaves and shimmer, projected to the screen for the post pass
+    {
+      const wv: number[][] = [], sm: number[][] = [], v = new THREE.Vector3(), e = new THREE.Vector3();
+      for (let i = game.fx.waves.length - 1; i >= 0; i--) {
+        const w = game.fx.waves[i], k = w.t / w.life;
+        v.set(w.x, 0.8, w.z).project(camera); if (Math.abs(v.x) > 1.4 || Math.abs(v.y) > 1.4) continue;
+        e.set(w.x + w.size, 0.8, w.z).project(camera);
+        const R = Math.abs(e.x - v.x) * 0.5 * (camera.aspect || 1.6);   // world size to screen heights
+        const u = (v.x + 1) / 2, vv = (v.y + 1) / 2;
+        if (w.shim) { if (sm.length < 4) sm.push([u, vv, R, Math.sin(Math.min(1, k * 4) * Math.PI / 2) * (1 - k)]); }
+        else if (wv.length < 4) wv.push([u, vv, R * (0.15 + k * 0.85), (1 - k) * 1.0]);
+      }
+      post.distort(wv, sm);
+    }
     heroLight.dir.value.copy(KEY_DIR).transformDirection(camera.matrixWorldInverse);
     game.lowShadow = !renderer.shadowMap.enabled;
     heroLight.goboOff.value.set(Math.sin(now / 1000 * 0.6) * 0.02, Math.cos(now / 1000 * 0.45) * 0.016);

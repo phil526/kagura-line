@@ -112,10 +112,13 @@ export class Game {
   // 0.6.0 combat
   hitstop = 0;
   callouts: { text: string; col: string; x: number; z: number; t: number }[] = [];
+  /** 0.7.0 (VFX idea 9): an ink-splash frame (dark speed lines from the hero and a colour flash), drawn by ui.ts. */
+  ink: { col: string; t: number; life: number; x: number; z: number } | null = null;
   private calloutLast: Record<string, number> = {};
   warns: Warn[] = []; warn: Warnings;
   cables: Cable[] = [];
   mini: Foe | null = null; miniWave = -1; lastDodge = -9;
+  private hiddenInk: THREE.Object3D[] = [];
   heatArc: THREE.Mesh;
   debris: { o: THREE.Object3D; vx: number; vy: number; vz: number; sx: number; sz: number; life: number }[] = [];
 
@@ -134,6 +137,7 @@ export class Game {
     this.heroContact = this.shadow(0.95); this.heroContact.position.y = 0.045;   // 0.5.1: dark core right under the boots
     this.hfx = new HeroFx(this.scene, this.hero);
     this.amb2 = new Ambient(this.scene);
+    this.amb2.fx = this.fx; this.fx.onBoom = (x, z, size) => this.amb2.blast(x, z, size);
     if (quality === 'high') {
       // real shadows from a key light that follows the hero (characters and props cast, floors and walls take them)
       this.key.castShadow = true;
@@ -182,6 +186,8 @@ export class Game {
     this.leaving = false; this.liftT = 0;
     this.flowField = null;
     this.placeHero(); this.hfx.reset();
+    heroLight.dissolve.value = 0; if (this.hero.model?.gun) this.hero.model.gun.visible = true;
+    for (const o of this.hiddenInk) o.visible = true; this.hiddenInk = [];
     this.layCables();
     // turrets placed in the bigger fight rooms (later floors)
     const lines = FLOOR_RADIO[n] ?? [`${z.zone.name}, deck ${z.local + 1}. Clear each room; the doors open when it is quiet.`];
@@ -196,6 +202,7 @@ export class Game {
     if (this.hitstop > 0) { this.hitstop -= raw; dt *= 0.06; }
     if (this.slow > 0) { this.slow -= raw; dt *= 0.35; }
     this.warns = [];
+    if (this.ink) { this.ink.t += raw; if (this.ink.t >= this.ink.life) this.ink = null; }
     for (let i = this.callouts.length - 1; i >= 0; i--) { this.callouts[i].t -= raw; if (this.callouts[i].t <= 0) this.callouts.splice(i, 1); }
     this.time += dt;
     this.updatePlayer(dt, inp);
@@ -263,7 +270,16 @@ export class Game {
 
   private updatePlayer(dt: number, inp: PlayerInput) {
     const p = this.p;
-    if (p.dead > 0) { p.dead += dt; poseBiped(this.hero, this.time, 0, p.aimYaw, p.moveYaw, { dead: p.dead }); this.placeHero(); if (p.dead > 2) { this.ev.dead(); p.dead = -1; } return; }
+    if (p.dead > 0) {
+      p.dead += dt; poseBiped(this.hero, this.time, 0, p.aimYaw, p.moveYaw, { dead: p.dead }); this.placeHero();
+      // 0.7.0 (idea 10): he comes apart into glowing fragments that drift up
+      const k = Math.min(1, Math.max(0, (p.dead - 0.5) / 1.1)); heroLight.dissolve.value = k;
+      if (k > 0 && k < 1) this.fx.dissolveBits(p.x, p.z, Math.ceil(dt * 90));
+      if (this.hero.model?.gun) this.hero.model.gun.visible = k < 0.6;
+      if (k > 0.15 && !this.hiddenInk.length) this.hero.root.traverse(o => { if (o.userData.ink && !o.userData.flat && (o as THREE.Mesh).isMesh && o.visible) { o.visible = false; this.hiddenInk.push(o); } });
+      if (p.dead > 2) { this.ev.dead(); p.dead = -1; }
+      return;
+    }
     if (p.dead < 0) return;
     p.inv = Math.max(0, p.inv - dt); p.rollCd = Math.max(0, p.rollCd - dt); p.fireCd -= dt; p.pulseCd = Math.max(0, p.pulseCd - dt); p.recoil = Math.max(0, p.recoil - dt * 8); p.hurtT = Math.max(0, p.hurtT - dt);
     if (p.powerT > 0) { p.powerT -= dt; if (p.powerT <= 0) { p.power = ''; p.rail = 0; } }
@@ -277,6 +293,7 @@ export class Game {
     if (inp.roll && p.roll <= 0 && p.rollCd <= 0) {
       const dx = ml > 0.15 ? inp.mx / ml : Math.sin(p.aimYaw), dz = ml > 0.15 ? inp.mz / ml : Math.cos(p.aimYaw);
       p.roll = 0.36; p.rx = dx; p.rz = dz; p.rollCd = 0.62; p.moveYaw = Math.atan2(dx, dz); p.dodged = false;
+      if (this.zone.key === 'docks') this.fx.spray(p.x, p.z, 10, 0.9);
       audio.play('roll');
       if (p.echo > 0) this.dropEcho(p.x, p.z);
     }
@@ -384,7 +401,8 @@ export class Game {
         col: boost > 1 ? 0xfff0c0 : pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xffe070, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
         bounce: pw === 'ricochet' ? 2 : 0, arc: pw === 'arc', home: pw === 'homing' });
     }
-    this.fx.muzzle(m.x, m.y, m.z);
+    this.fx.muzzle(m.x, m.y, m.z, 0xffd060, p.shotYaw);
+    if (Math.random() < 0.25) setTimeout(() => audio.play('shells', 0.5, 1 + Math.random() * 0.3), 250);
     audio.play(p.power === 'pierce' ? 'shotBig' : 'shot');
   }
 
@@ -508,7 +526,7 @@ export class Game {
       if (over) this.fx.explode(f.x, f.z, 0.7);
       prev = f;
     }
-    if (over) { this.fx.ring(p.x, p.z, 24, 0xffd060, 0.9); this.hitstop = 0.12; }
+    if (over) { this.fx.ring(p.x, p.z, 24, 0xffd060, 0.9); this.hitstop = 0.12; this.ink = { col: '#ff9a30', t: 0, life: 0.45, x: p.x, z: p.z }; }
     this.ev.banner(over ? 'OVERDRIVE SURGE' : 'SURGE', over ? `CHAIN ×${this.chain}` : '');
   }
 
@@ -632,6 +650,7 @@ export class Game {
       if (s.t <= 0) {
         this.spawns.splice(i, 1);
         const f = this.addFoe(s.type, s.x, s.z, this.waveRoom, s.champion, !!s.mini); this.fx.ring(s.x, s.z, 1.6, 0xff6a2a, 0.3);
+        this.fx.glitch(s.x, s.z, s.champion ? 0xffd040 : 0xff8a40, 14, s.type === 'hauler' ? 2.6 : 1.6);   // 0.7.0 (idea 10)
         if (s.mini) {
           // idea 10: the deck foreman, a huge gold loader with a name and its own health bar
           f.mini = s.mini; f.hp = f.maxHp = DEFS.hauler.hp * (1 + Math.min(0.6, this.floor * 0.08)) * 6;
@@ -732,6 +751,12 @@ export class Game {
       const hpK = f.hp / f.maxHp;
       if (hpK < 0.5 && f.type !== 'boss') {
         if (!f.broke) { f.broke = true; const part = f.rig.parts[Math.floor(Math.random() * f.rig.parts.length)]; this.fx.chunk(f.x, 1.2, f.z, part.material as THREE.Material, 0.22); this.fx.sparksAt(f.x, 1.2, f.z, 10, 0xffc060, 6); }
+        // 0.7.0 (idea 5): a badly hurt machine drips oil, trails sparks as it moves and, near the end, burns
+        f.zapT -= dt;
+        const mv = Math.hypot(f.vx, f.vz);
+        if (f.zapT <= 0 && f.type !== 'gull' && f.type !== 'turret' && mv > 0.5) { f.zapT = 0.45; this.amb2.mark(0, f.x + (Math.random() - 0.5) * 0.4, f.z + (Math.random() - 0.5) * 0.4, 0.3 + Math.random() * 0.2); }
+        if (hpK < 0.35 && mv > 0.5 && Math.random() < dt * 20) this.fx.sparksAt(f.x, 0.9 + Math.random() * 0.6, f.z, 1, 0xffc060, 2.5);
+        if (hpK < 0.25 && Math.random() < dt * 14) this.fx.flame(f.x, f.type === 'gull' ? 1.6 : f.type === 'hauler' ? 2.2 : 1.2, f.z);
         f.smokeT -= dt;
         if (f.smokeT <= 0) { f.smokeT = 0.25 + hpK; this.fx.puff(f.x, f.type === 'gull' ? 1.7 : f.type === 'hauler' ? 2.6 : 1.3, f.z, f.type === 'hauler' ? 0.9 : 0.45); if (Math.random() < 0.5) this.fx.sparksAt(f.x, 1.2, f.z, 2, 0xffc060, 4); }
       }
@@ -781,6 +806,7 @@ export class Game {
             speed *= 0.2; f.st -= dt;
             if (f.st <= 0) { f.st = 0.11; f.burst--; this.foeShoot(f, f.aim + (Math.random() - 0.5) * 0.06, 12 + tier * 3, ROUND_COL.amber, 0.2, 12); audio.play('foeShot', 0.7, 1.3); }
           } else if (f.cd <= 0 && sees && alive && f.stun <= 0) {
+            if (f.state !== 'aim') { const m3 = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m3); this.fx.glint(m3.x, m3.y, m3.z); }
             f.state = 'aim'; f.st -= dt;
             if (f.st < -0.55) {
               f.cd = 2.6 - tier * 0.6; f.burst = f.champion ? 7 : 4; f.st = 0; f.state = '';
@@ -840,7 +866,7 @@ export class Game {
             f.st -= dt; f.aim += dt * 9 * (1 - f.st / 0.6);
             this.warns.push({ kind: 'ring', x: f.x, z: f.z, r: 2 + (0.6 - f.st) * 5, k: 1 - f.st / 0.6 });
             if (f.st <= 0) { f.state = 'spray'; f.st = 2.6; }
-          } else if (f.cd <= 0 && sees && alive && f.stun <= 0) { f.state = 'spin'; f.st = 0.6; f.aim = toP; audio.play('charge', 0.5, 1.5); }
+          } else if (f.cd <= 0 && sees && alive && f.stun <= 0) { f.state = 'spin'; f.st = 0.6; f.aim = toP; audio.play('charge', 0.5, 1.5); const m3 = new THREE.Vector3(); f.rig.muzzle.getWorldPosition(m3); this.fx.glint(m3.x, m3.y, m3.z); }
           break;
         }
         case 'boss': this.bossThink(f, dt, dist, toP, tier); speed = DEFS.boss.speed; { const cx = (this.level.rooms[1].x0 + this.level.rooms[1].w / 2) * CELL, cz = (this.level.rooms[1].z0 + this.level.rooms[1].h / 2) * CELL; mvx = Math.sin(f.t * 0.3) * 0.6 + (cx - f.x) * 0.05; mvz = Math.cos(f.t * 0.23) * 0.5 + (cz - f.z) * 0.05; } break;
@@ -1179,8 +1205,9 @@ export class Game {
         }
         if (lv.blocksShot(b.x, b.z)) {
           if (c === C.PROP) { const pr = lv.props[lv.propAt[lv.idx(cx, cz)]]; if (pr) this.hitProp(pr, b.dmg); }
-          this.fx.hit(b.x - (b.vx * dt) / steps, 1.1, b.z - (b.vz * dt) / steps, 0xffd070); audio.play('clank', 0.35, 1 + Math.random() * 0.3);
+          this.fx.impact(b.x - (b.vx * dt) / steps, 1.1, b.z - (b.vz * dt) / steps); audio.play('clank', 0.35, 1 + Math.random() * 0.3);
           if (Math.random() < 0.3) this.amb2.mark(1, b.x - (b.vx * dt) / steps * 2, b.z - (b.vz * dt) / steps * 2, 0.5);
+          else if (Math.random() < 0.4) this.amb2.mark(0, b.x - (b.vx * dt) / steps * 2, b.z - (b.vz * dt) / steps * 2, 0.28);
           gone = true; break;
         }
         for (const f of this.foes) {
@@ -1228,6 +1255,7 @@ export class Game {
     const p = this.p;
     if (p.dodged || this.time - this.lastDodge < 2.2) return;
     p.dodged = true; this.lastDodge = this.time; p.focus = 1.6; this.slow = Math.max(this.slow, 0.45);
+    this.ink = { col: '#7fe0ff', t: 0, life: 0.3, x: p.x, z: p.z };
     this.say('PERFECT DODGE', '#9fe8ff');
     this.fx.ring(p.x, p.z, 2.4, 0x9fe8ff, 0.35); this.fx.sparksAt(fx, 1.1, fz, 6, 0xd8f4ff, 4);
     audio.play('sting', 0.5, 1.4); audio.play('slip', 0.6, 1.2);
@@ -1255,6 +1283,7 @@ export class Game {
       // finisher: the stunned machine is done; a little health and the Pulse comes back sooner
       this.hitstop = Math.max(this.hitstop, 0.14); this.slow = Math.max(this.slow, 0.3); this.shake = Math.max(this.shake, 0.7);
       this.say('FINISHER', '#ffd040', f.x, f.z, 0.2);
+      this.ink = { col: '#ffc830', t: 0, life: 0.32, x: f.x, z: f.z };
       p.hp = Math.min(p.maxHp, p.hp + 8); p.pulseCd = Math.max(0, p.pulseCd - 2.5);
       this.fx.sparksAt(f.x, 1.2, f.z, 18, 0xffd060, 8); this.fx.hit(f.x, 1.2, f.z, 0xffffff);
       audio.play('slam', 0.8, 1.2);
