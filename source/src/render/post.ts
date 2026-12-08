@@ -9,7 +9,7 @@ uniform sampler2D tScene, tBloom;
 uniform float uBloom;
 uniform float uTime, uGrain, uHurt, uSat;
 uniform vec3 uLift, uGain;
-uniform vec2 uRes;
+uniform vec2 uRes, uFocus;
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main(){
   vec2 uv = vUv;
@@ -21,6 +21,20 @@ void main(){
   c.r = texture2D(tScene, uv + off).r;
   c.g = texture2D(tScene, uv).g;
   c.b = texture2D(tScene, uv - off).b;
+  // 0.5.2 (idea 9): depth of field: sharp round the courier, softening towards the edges of the frame
+  {
+    float dd = length((uv - uFocus) * vec2(uRes.x / uRes.y, 1.0));
+    float br = smoothstep(0.3, 0.9, dd) * 2.6;
+    if (br > 0.05) {
+      vec2 px = br / uRes;
+      vec3 acc = c;
+      acc += texture2D(tScene, uv + vec2(px.x, 0.0)).rgb + texture2D(tScene, uv - vec2(px.x, 0.0)).rgb;
+      acc += texture2D(tScene, uv + vec2(0.0, px.y)).rgb + texture2D(tScene, uv - vec2(0.0, px.y)).rgb;
+      acc += texture2D(tScene, uv + px * 0.7).rgb + texture2D(tScene, uv - px * 0.7).rgb;
+      acc += texture2D(tScene, uv + vec2(px.x, -px.y) * 0.7).rgb + texture2D(tScene, uv + vec2(-px.x, px.y) * 0.7).rgb;
+      c = acc / 9.0;
+    }
+  }
   c = clamp(c, 0.0, 32.0);
   c += clamp(texture2D(tBloom, uv).rgb, 0.0, 16.0) * uBloom;
   c = c * (1.0 + c / 4.0) / (1.0 + c); // soft shoulder
@@ -75,7 +89,7 @@ export class Post {
     this.target.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VS, fragmentShader: FS, depthTest: false, depthWrite: false,
-      uniforms: { tScene: { value: this.target.texture }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uHurt: { value: 0 }, uSat: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) } },
+      uniforms: { tScene: { value: this.target.texture }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uHurt: { value: 0 }, uSat: { value: 1 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) }, uFocus: { value: new THREE.Vector2(0.5, 0.5) } },
     });
     const opt = { type: THREE.HalfFloatType, depthBuffer: false } as const;
     this.bA = new THREE.WebGLRenderTarget(4, 4, opt);
@@ -97,6 +111,7 @@ export class Post {
   private pass(m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget) {
     this.quad.material = m; this.renderer.setRenderTarget(to); this.renderer.render(this.sc, this.cam);
   }
+  focus(u: number, v: number) { this.mat.uniforms.uFocus.value.set(u, v); }
   grade(lift: number[], gain: number[], sat: number) { this.mat.uniforms.uLift.value.set(lift[0], lift[1], lift[2]); this.mat.uniforms.uGain.value.set(gain[0], gain[1], gain[2]); this.mat.uniforms.uSat.value = sat; }
   render(scene: THREE.Scene, camera: THREE.Camera, t: number) {
     if (!this.enabled) { this.renderer.setRenderTarget(null); this.renderer.render(scene, camera); return; }

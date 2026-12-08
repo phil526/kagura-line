@@ -38,6 +38,9 @@ export interface Rig {
   neck?: THREE.Object3D;   // where the scarf hangs from
   eyes?: THREE.Mesh[];
   model?: CourierModel;     // 0.5.0: the rigged 3D courier, posed from this stand-in
+  flatShadow?: THREE.Object3D[]; reflection?: THREE.Object3D[];   // 0.5.2
+  /** 0.5.2: the aim heading (world yaw) the held carbine is squared to; unset while rolling or dead */
+  aim?: number;
 }
 export interface FoeRig {
   root: THREE.Group; spin?: THREE.Object3D; legs: THREE.Object3D[]; turret?: THREE.Object3D; parts: THREE.Mesh[]; muzzle: THREE.Object3D; core?: THREE.Mesh; rig?: Rig;
@@ -76,7 +79,12 @@ export const heroFx = { rim: { value: 0.9 } };
  * light turns away, and less flat ambient, so the 3D model reads as solid rather than evenly lit.
  * The game sets the direction (view space) and colour each frame.
  */
-export const heroLight = { dir: { value: new THREE.Vector3(0, 1, 0) }, col: { value: new THREE.Color(1.15, 1.08, 0.98) }, amb: { value: 0.32 } };
+export const heroLight = {
+  dir: { value: new THREE.Vector3(0, 1, 0) }, col: { value: new THREE.Color(1.15, 1.08, 0.98) }, amb: { value: 0.32 },
+  // 0.5.2: a cool bounce on his dark side (idea 4), a stepped sheen (idea 5), moving shadows of the hanging lamps and
+  // cables over him (idea 7: a gobo pattern in world space, the same one the floor pool under him uses)
+  bounce: { value: new THREE.Color(0.1, 0.16, 0.22) }, sheen: { value: 0.32 }, gobo: { value: null as THREE.Texture | null }, goboOff: { value: new THREE.Vector2() },
+};
 let keyRampTex: THREE.Texture | null = null;
 function keyRamp(): THREE.Texture {
   if (keyRampTex) return keyRampTex;
@@ -96,16 +104,26 @@ function courierShade(m: THREE.MeshToonMaterial): THREE.MeshToonMaterial {
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     prev.call(m, sh, r);
-    sh.uniforms.uKeyDir = heroLight.dir; sh.uniforms.uKeyCol = heroLight.col; sh.uniforms.uAmbK = heroLight.amb; sh.uniforms.uKeyRamp = { value: keyRamp() };
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uKeyDir, uKeyCol; uniform float uAmbK; uniform sampler2D uKeyRamp;')
+    Object.assign(sh.uniforms, { uKeyDir: heroLight.dir, uKeyCol: heroLight.col, uAmbK: heroLight.amb, uKeyRamp: { value: keyRamp() }, uBounce: heroLight.bounce, uSheen: heroLight.sheen, uGobo: heroLight.gobo, uGoboOff: heroLight.goboOff });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vKW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvKW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uKeyDir, uKeyCol, uBounce; uniform float uAmbK, uSheen; uniform sampler2D uKeyRamp, uGobo; uniform vec2 uGoboOff; varying vec3 vKW;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       {
-        vec2 kr = texture2D(uKeyRamp, vec2(clamp(dot(normal, uKeyDir) * 0.5 + 0.5, 0.01, 0.99), 0.5)).rg;
+        float nl = dot(normal, uKeyDir);
+        vec2 kr = texture2D(uKeyRamp, vec2(clamp(nl * 0.5 + 0.5, 0.01, 0.99), 0.5)).rg;
+        float gobo = mix(1.0, texture2D(uGobo, vKW.xz / 7.0 + uGoboOff).r, 0.7);
         reflectedLight.indirectDiffuse *= uAmbK * kr.g;
-        reflectedLight.directDiffuse = reflectedLight.directDiffuse * 0.5 + diffuseColor.rgb * uKeyCol * kr.r * 1.25;
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * uBounce * (1.0 - kr.r) * clamp(0.6 - nl, 0.0, 1.0) * 2.0;
+        reflectedLight.directDiffuse = reflectedLight.directDiffuse * 0.5 + diffuseColor.rgb * uKeyCol * kr.r * 1.25 * gobo;
+        // stepped highlight: brighter on light, smooth parts (goggles, buckles, the wet jacket's top)
+        vec3 hv = normalize(uKeyDir + vec3(0.0, 0.0, 1.0));
+        float sp = smoothstep(0.86, 0.9, dot(normal, hv)) * gobo;
+        float shiny = 0.35 + 0.65 * smoothstep(0.25, 0.6, dot(diffuseColor.rgb, vec3(0.333)));
+        reflectedLight.directDiffuse += uKeyCol * sp * shiny * uSheen;   // toon has no specular term: add it as light
       }`);
   };
-  m.customProgramCacheKey = () => 'courier-key';
+  m.customProgramCacheKey = () => 'courier-key2';
   return m;
 }
 
@@ -166,6 +184,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
         m.material = mm;
       });
       rig.model = model; rig.parts = [...model.meshes]; rig.eyes = [];
+      if (!ghost) { rig.flatShadow = model.flat('shadow', null); rig.reflection = model.flat('reflect', src.texture); }
     }
   }
   return rig;
@@ -175,7 +194,7 @@ const COURIER_FACING = 0;
 function isUnder(o: THREE.Object3D, top: THREE.Object3D) { for (let x: THREE.Object3D | null = o; x; x = x.parent) if (x === top) return true; return false; }
 
 /** Pose a biped: run cycle from speed, upper body turned to the aim, both hands on the gun. */
-export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number } = {}) {
+export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number; shot?: number } = {}) {
   const run = Math.min(1, speed / 6);
   const ph = t * (7 + run * 5);
   const s = Math.sin(ph), c = Math.cos(ph);
@@ -183,8 +202,10 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
   let back = 1;
   if (Math.abs(angDiff(legYaw, aimYaw)) > Math.PI * 0.6) { legYaw = legYaw + Math.PI; back = -1; }
   r.root.rotation.y = legYaw;
-  const twist = -angDiff(legYaw, aimYaw);
+  // 0.5.2: the upper body turns TO the aim (the sign was flipped, so firing on the run pointed the gun away from the shots)
+  const twist = angDiff(legYaw, aimYaw);
   r.torso.rotation.set(0, twist, 0);
+  r.aim = opts.roll || opts.dead ? undefined : opts.shot !== undefined && Math.abs(angDiff(opts.shot, aimYaw)) < 0.7 ? opts.shot : aimYaw;
   r.legL.rotation.set(s * 0.8 * run * back, 0, 0); r.legR.rotation.set(-s * 0.8 * run * back, 0, 0);
   r.shinL.rotation.x = Math.max(0, -c) * 1.0 * run + 0.05; r.shinR.rotation.x = Math.max(0, c) * 1.0 * run + 0.05;
   // breathing when still, a lean into the run, a bob on each stride

@@ -97,3 +97,21 @@ export function aoEdge(): THREE.Texture {
   aoEdgeTex = new THREE.CanvasTexture(c); aoEdgeTex.wrapS = aoEdgeTex.wrapT = THREE.ClampToEdgeWrapping;
   return aoEdgeTex;
 }
+
+/** 0.5.2 gobo: soft shadows of hanging cables and lamp housings, tiled across the deck (white = lit). */
+let goboTex: THREE.Texture | null = null;
+export function gobo(): THREE.Texture {
+  if (goboTex) return goboTex;
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')!;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
+  g.filter = 'blur(7px)'; g.strokeStyle = '#000'; g.lineCap = 'round';
+  // sagging cables (drawn three times across the seam so the tile repeats cleanly)
+  const cable = (y0: number, y1: number, sag: number, w: number) => {
+    for (const oy of [-256, 0, 256]) { g.lineWidth = w; g.beginPath(); g.moveTo(-20, y0 + oy); g.quadraticCurveTo(128, (y0 + y1) / 2 + sag + oy, 276, y1 + oy); g.stroke(); }
+  };
+  cable(40, 70, 30, 9); cable(150, 120, 26, 6); cable(205, 230, 18, 12);
+  g.fillStyle = '#000';
+  for (const [x, y, r] of [[70, 110, 22], [190, 40, 16], [200, 180, 20]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+  goboTex = new THREE.CanvasTexture(c); goboTex.wrapS = goboTex.wrapT = THREE.RepeatWrapping;
+  return goboTex;
+}

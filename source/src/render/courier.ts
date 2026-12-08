@@ -29,6 +29,9 @@ const _s = new THREE.Vector3();
 /** Stand-in measurements (toon.ts makeHero): hip joints 0.86 up, knees 0.42 below them, hands 0.3 down the forearm. */
 const HIP_Y = 0.86, THIGH = 0.42, FORE_HAND = 0.3;
 
+/** Where the key light travels (down and away), for the flat shadow. */
+export const flatFx = { light: { value: new THREE.Vector3(0.35, -1, -0.45).normalize() } };
+
 /** The loaded model, shared by every copy (hero, afterimages, reprint ghost). */
 export let courierSource: { scene: THREE.Object3D; texture: THREE.Texture | null } | null = null;
 export function setCourierSource(s: typeof courierSource) { courierSource = s; }
@@ -242,11 +245,55 @@ export class CourierModel {
     arm(r.armR, r.foreR, 'rUpper', 'rFore', 'rHand', 1, null);
     if (this.gun && this.gunRef) {
       this.quat(this.gunRef, R, this.gun.quaternion);
+      // square the barrel to the aim heading, so on screen the shots always leave along it (the pose's lean and
+      // twist used to tip it several degrees off)
+      if (r.aim !== undefined) {
+        v4.set(0, 0, 1).applyQuaternion(this.gun.quaternion);
+        const want = r.aim - r.root.rotation.y;   // level too: the rounds fly level at muzzle height
+        this.gun.quaternion.premultiply(q3.setFromUnitVectors(v4, v2.set(Math.sin(want), 0, Math.cos(want))));
+      }
       this.pos('rHand', v3).sub(this.pos('rFore', v1)).normalize();
       this.pos('rHand', this.gun.position).addScaledVector(v3, 0.07);
       this.tC.set(0, -0.02, 0.3).applyQuaternion(this.gun.quaternion).add(this.gun.position);
       arm(r.armL, r.foreL, 'lUpper', 'lFore', 'lHand', -1, this.tC.clone());
     } else arm(r.armL, r.foreL, 'lUpper', 'lFore', 'lHand', -1, null);
+  }
+
+  /**
+   * 0.5.2 flat copies drawn on the floor, sharing the skeleton:
+   *  'shadow' (idea 2): his silhouette squashed along the key light onto the floor, for Low quality where the real
+   *   shadow map is off (one extra draw; a stencil keeps overlapping parts from going darker);
+   *  'reflect' (idea 5): a dim mirror image laid on the wet floor along the view ray, fading with height.
+   */
+  flat(mode: 'shadow' | 'reflect', map: THREE.Texture | null): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    for (const m of this.meshes) {
+      const mat = mode === 'shadow'
+        ? new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthWrite: false,
+            stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp })
+        : new THREE.MeshBasicMaterial({ map, color: 0x9ab4c4, transparent: true, opacity: 0.3, depthWrite: false });
+      mat.onBeforeCompile = sh => {
+        sh.uniforms.uL = flatFx.light;
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uL; varying float vRefH;')
+          .replace('#include <project_vertex>', mode === 'shadow'
+            ? `vec4 wp = modelMatrix * vec4(transformed, 1.0); vRefH = wp.y;
+               wp.xyz -= uL * ((wp.y - 0.03) / uL.y);
+               vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;`
+            : `vec4 wp = modelMatrix * vec4(transformed, 1.0); vRefH = wp.y;
+               vec3 mir = vec3(wp.x, -wp.y, wp.z) - cameraPosition;
+               wp.xyz = cameraPosition + mir * ((0.026 - cameraPosition.y) / mir.y);
+               vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;`);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vRefH;')
+          .replace('#include <opaque_fragment>', (mode === 'shadow' ? 'diffuseColor.a *= 1.0 - smoothstep(1.4, 2.4, vRefH) * 0.5;' : 'diffuseColor.a *= 1.0 - smoothstep(0.1, 1.9, vRefH);') + '\n#include <opaque_fragment>');
+      };
+      mat.customProgramCacheKey = () => 'courier-flat-' + mode;
+      const c = new THREE.SkinnedMesh(m.geometry, mat);
+      c.bind(m.skeleton, m.bindMatrix);
+      c.frustumCulled = false; c.userData.ink = true; c.renderOrder = mode === 'shadow' ? 1 : 0;
+      c.position.copy(m.position); c.quaternion.copy(m.quaternion); c.scale.copy(m.scale);
+      m.parent!.add(c); out.push(c);
+    }
+    return out;
   }
 
   joint(key: string, out = new THREE.Vector3()): THREE.Vector3 { return this.idx[key] === undefined ? out.set(0, 0, 0) : this.pos(key, out); }
