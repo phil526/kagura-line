@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import './style.css';
 import heroImg from '../art/ui/hero.jpg';
+import { Stage } from './render/stage';
+import { heroLight } from './render/toon';
 import { TitleScreen } from './titlescreen';
 import { Input } from './input';
 import { Game } from './game';
@@ -14,7 +16,7 @@ import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -194,6 +196,8 @@ function xboxHelp() {
   if (ready && !readyAt) readyAt = performance.now();
 }
 let readyAt = 0;
+let stage: Stage | null = null, stageScene: THREE.Scene | null = null;
+const KEY_DIR = new THREE.Vector3(-0.35, 1, 0.45).normalize(), _alarmCol = new THREE.Color(1.25, 0.5, 0.45);
 
 // ------------------------------------------------------------------ loop
 let last = performance.now();
@@ -238,6 +242,12 @@ function frame(now: number) {
     camera.lookAt(camTarget.x, 0, camTarget.z - 0.5);
     const co = (window as any).__camOverride; if (co) { camera.position.set(co[0], co[1], co[2]); camera.lookAt(co[3], co[4], co[5]); }
     post.hurt = Math.max(0, post.hurt - dt * 2.5);
+    // 0.5.1: the follow spotlight and the courier's own key light from it (above him, a little to the front and left)
+    if (!stage || stageScene !== game.scene) { stage = new Stage(game.scene); stageScene = game.scene; }
+    camera.updateMatrixWorld();
+    stage.update(camera, p.x, p.z, game.alarm, true);
+    heroLight.dir.value.copy(KEY_DIR).transformDirection(camera.matrixWorldInverse);
+    heroLight.col.value.setRGB(1.15, 1.08, 0.98).lerp(_alarmCol, game.alarm * 0.35);
     // a resize clears the canvas, so do it right before drawing, never after (it flashed a black frame)
     if (needResize) { needResize = false; resize(); }
     post.render(game.scene, camera, now / 1000);

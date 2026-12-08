@@ -32,7 +32,7 @@ void main(){
   float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
   c = mix(vec3(l), c, mix(uSat, 1.0, smoothstep(0.22, 0.5, chroma)));
   // vignette
-  c *= 1.0 - smoothstep(0.18, 0.75, r2 * 1.6) * 0.55;
+  c *= 1.0 - smoothstep(0.18, 0.75, r2 * 1.6) * 0.3;   // lighter since 0.5.1: the follow spotlight (stage.ts) darkens round the hero
   // red edges when hurt
   c = mix(c, vec3(0.7, 0.0, 0.05), uHurt * smoothstep(0.1, 0.5, r2) * 0.8);
   // film grain
