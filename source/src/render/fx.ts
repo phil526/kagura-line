@@ -96,6 +96,10 @@ export class Fx {
     this.list.push({ x, y, z, vx: 0, vy: 0.8, vz: 0, life: 0.16, max: 0.16, size: 0.55, col: new THREE.Color(col), kind: 'star', rot: Math.random() * 3, grav: 0 });
     for (let i = 0; i < 3; i++) { const a = Math.random() * 6.28, s = 3 + Math.random() * 4; this.list.push({ x, y, z, vx: Math.cos(a) * s, vy: 1 + Math.random() * 3, vz: Math.sin(a) * s, life: 0.2, max: 0.2, size: 0.14, col: new THREE.Color(0xffd070), kind: 'spark', rot: 0, grav: 14 }); }
   }
+  /** 0.6.0: a bright glint at a muzzle, the half-second warning before a shot. */
+  glint(x: number, y: number, z: number) {
+    this.list.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.3, max: 0.3, size: 1.1, col: new THREE.Color(0xfff2c8), kind: 'star', rot: Math.random() * 3, grav: 0 });
+  }
   sparksAt(x: number, y: number, z: number, n: number, col: number, speed = 6) {
     for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = speed * (0.4 + Math.random()); this.list.push({ x, y, z, vx: Math.cos(a) * s, vy: 2 + Math.random() * 5, vz: Math.sin(a) * s, life: 0.3 + Math.random() * 0.3, max: 0.5, size: 0.16, col: new THREE.Color(col), kind: 'spark', rot: 0, grav: 16 }); }
   }

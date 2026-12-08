@@ -194,7 +194,7 @@ const COURIER_FACING = 0;
 function isUnder(o: THREE.Object3D, top: THREE.Object3D) { for (let x: THREE.Object3D | null = o; x; x = x.parent) if (x === top) return true; return false; }
 
 /** Pose a biped: run cycle from speed, upper body turned to the aim, both hands on the gun. */
-export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number; shot?: number } = {}) {
+export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number; shot?: number; melee?: number } = {}) {
   const run = Math.min(1, speed / 6);
   const ph = t * (7 + run * 5);
   const s = Math.sin(ph), c = Math.cos(ph);
@@ -205,7 +205,7 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
   // 0.5.2: the upper body turns TO the aim (the sign was flipped, so firing on the run pointed the gun away from the shots)
   const twist = angDiff(legYaw, aimYaw);
   r.torso.rotation.set(0, twist, 0);
-  r.aim = opts.roll || opts.dead ? undefined : opts.shot !== undefined && Math.abs(angDiff(opts.shot, aimYaw)) < 0.7 ? opts.shot : aimYaw;
+  r.aim = opts.roll || opts.dead || (opts.melee ?? 0) > 0 ? undefined : opts.shot !== undefined && Math.abs(angDiff(opts.shot, aimYaw)) < 0.7 ? opts.shot : aimYaw;
   r.legL.rotation.set(s * 0.8 * run * back, 0, 0); r.legR.rotation.set(-s * 0.8 * run * back, 0, 0);
   r.shinL.rotation.x = Math.max(0, -c) * 1.0 * run + 0.05; r.shinR.rotation.x = Math.max(0, c) * 1.0 * run + 0.05;
   // breathing when still, a lean into the run, a bob on each stride
@@ -222,6 +222,14 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
   r.foreL.rotation.set(-0.55, 0, -0.35);
   r.head.rotation.set(0.05 - rec * 0.05, 0, 0);
   if (r.hair) r.hair.rotation.set(-run * 0.08 + Math.abs(s) * 0.05 * run + breathe * 0.01, 0, Math.sin(ph * 0.5) * 0.03 * run);
+  // 0.6.0 (combat idea 7): a stock strike, a short sweep of the shoulders with the carbine swung across
+  const ml = opts.melee ?? 0;
+  if (ml > 0) {
+    const k = Math.sin(Math.min(1, ml) * Math.PI), sweep = 0.7 - ml * 1.5;
+    r.torso.rotation.y += sweep * k; r.torso.rotation.x += 0.18 * k;
+    r.armR.rotation.x = -1.35 + 0.25 * k; r.armR.rotation.z = 0.05 - 0.5 * k; r.foreR.rotation.x = -0.2 - 0.6 * k;
+    r.armL.rotation.x = -1.25 + 0.2 * k;
+  }
   const hurt = opts.hurt ?? 0;
   if (hurt > 0) { r.torso.rotation.x += hurt * 0.35; r.head.rotation.x -= hurt * 0.3; r.head.rotation.z = Math.sin(t * 40) * 0.1 * hurt; r.armL.rotation.x += hurt * 0.4; }
   if (opts.roll && opts.roll > 0) {
