@@ -27,7 +27,7 @@ const DEFS: Record<FoeType, FoeDef> = {
   turret: { hp: 110, r: 0.8, speed: 0, score: 300, surge: 12 },
   boss: { hp: 3200, r: 2.2, speed: 1.6, score: 10000, surge: 0 },
 };
-const ROUND_COL = { pink: 0xff7a4a, amber: 0xffa030, violet: 0xb49cff, cyan: 0x40e8ff, red: 0xff3030 };
+const ROUND_COL = { pink: 0xff7a4a, amber: 0xffa030, violet: 0x5cc8ff, cyan: 0x40e8ff, red: 0xff3030 };
 
 export interface Foe {
   sndT?: number;
