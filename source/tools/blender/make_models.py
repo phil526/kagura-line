@@ -116,6 +116,9 @@ TILE = mat('Tile', 0xc8c8c0)
 GAUGE = mat('Gauge', 0xd6d2c4)
 NEEDLE = mat('Needle', 0x8a1e1a)
 STEEL_W = mat('SteelWorn', 0x6c7178)
+NEON_C = mat('NeonCyan', 0x40ffe0, 2.2)
+NEON_A = mat('NeonAmber', 0xffa030, 2.2)
+LIFT_LED = mat('LiftLed', 0x40ffd0, 2.0)
 RUBBER = mat('Rubber', 0x1c1d20)
 
 
@@ -251,6 +254,12 @@ def join(name, objs, origin=(0, 0, 0)):
     return o
 
 
+def rxp(p, c, a):
+    """Point p (an offset) turned about x by a, then moved to c."""
+    x, y, z = p
+    return (c[0] + x, c[1] + y * math.cos(a) - z * math.sin(a), c[2] + y * math.sin(a) + z * math.cos(a))
+
+
 def mirror_x(objs):
     """Copies of objects mirrored left-right (three x -> -x)."""
     out = []
@@ -352,16 +361,8 @@ def make_hero():
                                             box((0.16, 0.2, 0.28), (ft[0], ft[1] + 0.04, 0.05), BOOT, bevel=0.05, subdiv=1),
                                             box((0.17, 0.05, 0.3), (ft[0], ft[1] - 0.06, 0.05), SOLE, bevel=0.015),
                                             box((0.165, 0.03, 0.12), (ft[0], ft[1] + 0.1, 0.06), STRAP)], origin=kn))
-    # the carbine, in the gun's own frame: grip at the origin, barrel along +z
-    g = [box((0.08, 0.12, 0.46), (0, 0, 0.16), GUNM, bevel=0.015),
-         box((0.07, 0.1, 0.2), (0, -0.01, -0.16), GUNM, bevel=0.02, r=rot3(0.15, 0, 0)),     # stock
-         box((0.06, 0.16, 0.07), (0, -0.1, 0.02), GLOVE, r=rot3(-0.25, 0, 0)),               # grip
-         box((0.06, 0.18, 0.08), (0, -0.12, 0.2), GUNM, r=rot3(0.2, 0, 0)),                 # magazine
-         cyl(0.024, 0.22, (0, 0.02, 0.5), METAL, axis='z', verts=8),                          # barrel
-         cyl(0.04, 0.07, (0, 0.02, 0.62), GUNM, axis='z', verts=8),                            # muzzle brake
-         box((0.05, 0.05, 0.12), (0, -0.08, 0.34), GLOVE),                                     # fore grip
-         box((0.03, 0.03, 0.3), (0, 0.075, 0.16), SIGHT),                                      # glowing sight strip
-         box((0.05, 0.05, 0.08), (0, 0.09, 0.05), GUNM)]
+    # the carbine, in the gun's own frame: grip at the origin, barrel along +z (0.11.0: detailed, see carbine_parts)
+    g = carbine_parts()
     out.append(join('KLH_gun', g, origin=(0, 0, 0)))
     return out
 
@@ -768,20 +769,167 @@ def make_dressing():
     p += [box((2.6, 0.4, 0.7), (0, H - 0.2, 0), STEEL_D, bevel=0.02)]
     p += hazard_band(2.0, 0.22, (0, H - 0.2, 0.36), n=9)
     out.append(join('KLD_frame', p))
-    # ---- lift pad (radius 1.6)
-    p = [cyl(1.68, 0.1, (0, 0.05, 0), STEEL_D, verts=40), cyl(1.48, 0.04, (0, 0.11, 0), STEEL_W, verts=40),
-         torus(1.25, 0.05, (0, 0.13, 0), HAZ, maj=40, mn=6), cyl(0.5, 0.03, (0, 0.13, 0), DARK2, verts=24)]
-    for k in range(20):
-        a = k / 20 * math.tau
-        p.append(cyl(0.04, 0.04, (math.sin(a) * 1.58, 0.11, math.cos(a) * 1.58), STEEL, verts=6, smooth=False))
-    for k in range(4):
+    # ---- lift pad (radius 1.7). 0.11.0 (Philip: "more detail around the lift ... more cyberpunky"): a light channel
+    # round the rim (KL_LiftLed: the game turns it amber while the deck is locked, teal once the lift is live),
+    # hazard plates, grates, an iris hatch with an emitter in the middle
+    p = [cyl(1.74, 0.08, (0, 0.04, 0), STEEL_D, verts=48), cyl(1.5, 0.05, (0, 0.105, 0), STEEL_W, verts=48),
+         torus(1.61, 0.042, (0, 0.085, 0), LIFT_LED, maj=48, mn=6),
+         torus(0.62, 0.035, (0, 0.13, 0), HAZ, maj=32, mn=6), cyl(0.55, 0.03, (0, 0.13, 0), DARK2, verts=24),
+         cyl(0.15, 0.03, (0, 0.15, 0), STEEL_D, verts=12), cyl(0.1, 0.02, (0, 0.165, 0), LIFT_LED, verts=12)]
+    for k in range(24):
+        a = k / 24 * math.tau
+        p.append(cyl(0.035, 0.04, (math.sin(a) * 1.69, 0.075, math.cos(a) * 1.69), STEEL, verts=6, smooth=False))
+    for k in range(4):   # clamp blocks on the diagonals, each with an amber bar and a piston stub
         a = k / 4 * math.tau + math.pi / 4
-        p.append(box((0.3, 0.35, 0.22), (math.sin(a) * 1.72, 0.17, math.cos(a) * 1.72), STEEL_D, bevel=0.02, r=rot3(0, a, 0)))
-        p.append(box((0.22, 0.04, 0.02), (math.sin(a) * 1.84, 0.26, math.cos(a) * 1.84), LED_A, r=rot3(0, a, 0)))
+        s, c = math.sin(a), math.cos(a)
+        p += [box((0.34, 0.32, 0.26), (s * 1.78, 0.16, c * 1.78), STEEL_D, bevel=0.03, r=rot3(0, a, 0)),
+              box((0.24, 0.04, 0.02), (s * 1.915, 0.25, c * 1.915), LED_A, r=rot3(0, a, 0)),
+              box((0.3, 0.02, 0.2), (s * 1.78, 0.33, c * 1.78), HAZ, r=rot3(0, a, 0)),
+              box((0.1, 0.1, 0.34), (s * 1.52, 0.16, c * 1.52), METAL, r=rot3(0, a, 0))]
+    for k in range(4):   # light bars set into the rim at the compass points
+        a = k / 4 * math.tau
+        p.append(box((0.3, 0.03, 0.07), (math.sin(a) * 1.61, 0.12, math.cos(a) * 1.61), LIFT_LED, r=rot3(0, a, 0)))
     for k in range(8):
         a = k / 8 * math.tau
-        p.append(box((0.06, 0.02, 0.6), (math.sin(a) * 0.85, 0.135, math.cos(a) * 0.85), DARK, r=rot3(0, a, 0)))
+        s, c = math.sin(a), math.cos(a)
+        p.append(box((0.05, 0.02, 0.62), (s * 0.98, 0.135, c * 0.98), DARK, r=rot3(0, a, 0)))                      # grooves
+        a2 = a + math.tau / 16
+        s, c = math.sin(a2), math.cos(a2)
+        p.append(box((0.4, 0.014, 0.26), (s * 0.95, 0.133, c * 0.95), DARK2, r=rot3(0, a2, 0)))                    # grates
+        for j in range(3):
+            rr = 0.87 + j * 0.08
+            p.append(box((0.34, 0.012, 0.025), (s * rr, 0.142, c * rr), STEEL, r=rot3(0, a2, 0)))
+        p.append(box((0.3, 0.012, 0.11), (s * 1.33, 0.135, c * 1.33), HAZ, r=rot3(0, a2, 0)))                      # hazard plates
+        for j in (-1, 0, 1):
+            p.append(box((0.035, 0.008, 0.13), (s * 1.33 + c * j * 0.09, 0.143, c * 1.33 - s * j * 0.09), HAZK, r=rot3(0, a2 + 0.6, 0)))
+    for k in range(6):   # iris blades
+        a = k / 6 * math.tau
+        p.append(box((0.52, 0.012, 0.03), (math.sin(a) * 0.22, 0.148, math.cos(a) * 0.22), STEEL, r=rot3(0, a + 0.5, 0)))
     out.append(join('KLX_liftPad', p))
+
+    # ---- lift gantry: stands against the wall behind the pad (the wall is at z = -3). Two truss pylons, a header
+    # with a tilted sign board and a ticker housing, guide rails with a rack and a carriage whose arms hold the pad
+    def truss(x, z, h, w=0.44):
+        t = [box((w + 0.26, 0.3, w + 0.26), (x, 0.15, z), STEEL_D, bevel=0.03)]
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                t.append(box((0.08, h, 0.08), (x + sx * w / 2, h / 2, z + sz * w / 2), STEEL))
+        n = int(h / 0.7); hh = (h - 0.4) / n
+        for k in range(n):
+            y = 0.35 + k * hh
+            t += [box((w, 0.06, 0.06), (x, y, z + w / 2), STEEL), box((0.06, 0.06, w), (x - w / 2, y, z), STEEL), box((0.06, 0.06, w), (x + w / 2, y, z), STEEL)]
+            L = math.hypot(w, hh); a = math.atan2(hh, w) * (1 if k % 2 else -1)
+            t.append(box((L, 0.045, 0.045), (x, y + hh / 2, z + w / 2), STEEL_W, r=rot3(0, 0, a)))
+        t.append(cyl(0.1, h - 0.2, (x, h / 2 + 0.1, z), DARK, verts=8))
+        t += hazard_band(0.6, 0.18, (x, 0.16, z + w / 2 + 0.135), n=5)
+        return t
+
+    def swag(a, b, sag, r, m, n=6):
+        """A hanging cable from a to b."""
+        pts = []
+        for i in range(n + 1):
+            u = i / n
+            pts.append((a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - sag * 4 * u * (1 - u), a[2] + (b[2] - a[2]) * u))
+        return [limb(pts[i], pts[i + 1], r, r, m, verts=6) for i in range(n)]
+
+    PZ = -2.55
+    g = truss(-2.4, PZ, 3.7) + truss(2.4, PZ, 3.7)
+    g += [box((5.5, 0.12, 0.56), (0, 3.76, PZ), STEEL_D, bevel=0.02), box((5.3, 0.1, 0.5), (0, 3.2, PZ), STEEL_D)]
+    for k in range(10):   # header web
+        x = -2.25 + k * 0.5
+        g.append(box((0.06, 0.5, 0.06), (x, 3.48, PZ + 0.22), STEEL))
+        if k < 9:
+            g.append(box((0.7, 0.045, 0.045), (x + 0.25, 3.48, PZ - 0.22), STEEL_W, r=rot3(0, 0, 0.8 if k % 2 else -0.8)))
+    g += [box((4.5, 0.24, 0.1), (0, 3.48, PZ + 0.29), DARK, bevel=0.01)]                                           # ticker housing
+    # the tilted sign board on struts
+    g += [box((3.8, 1.0, 0.07), (0, 4.42, PZ + 0.02), DARK, bevel=0.012, r=rot3(-0.45, 0, 0)),
+          box((3.9, 0.06, 0.12), rxp((0, 0.52, 0), (0, 4.42, PZ + 0.02), -0.45), STEEL_D, r=rot3(-0.45, 0, 0)),
+          box((3.9, 0.06, 0.12), rxp((0, -0.52, 0), (0, 4.42, PZ + 0.02), -0.45), STEEL_D, r=rot3(-0.45, 0, 0)),
+          cyl(0.035, 3.5, rxp((0, -0.6, 0.06), (0, 4.42, PZ + 0.02), -0.45), NEON_A, axis='x', verts=8)]            # amber tube under the sign
+    for sx in (-1, 1):
+        g += [limb((sx * 1.5, 3.8, PZ - 0.2), (sx * 1.5, 4.75, PZ - 0.2), 0.04, 0.04, STEEL, verts=6), limb((sx * 1.5, 4.75, PZ - 0.2), (sx * 1.5, 4.6, PZ - 0.05), 0.035, 0.035, STEEL, verts=6),
+              limb((sx * 1.5, 3.8, PZ + 0.1), (sx * 1.5, 4.1, PZ + 0.18), 0.035, 0.035, STEEL, verts=6)]
+        # motor house on each pylon head: fan, fins, a caged amber lamp
+        g += [box((0.66, 0.42, 0.66), (sx * 2.4, 4.03, PZ), STEEL_W, bevel=0.03), cyl(0.22, 0.04, (sx * 2.4, 4.03, PZ + 0.34), DARK, axis='z', verts=14),
+              torus(0.22, 0.025, (sx * 2.4, 4.03, PZ + 0.35), STEEL, axis='z', maj=14, mn=5), box((0.42, 0.03, 0.03), (sx * 2.4, 4.03, PZ + 0.365), STEEL), box((0.03, 0.42, 0.03), (sx * 2.4, 4.03, PZ + 0.365), STEEL),
+              cyl(0.07, 0.12, (sx * 2.4, 4.32, PZ), LED_A, verts=8), torus(0.09, 0.012, (sx * 2.4, 4.33, PZ), STEEL_D, maj=10, mn=4), cyl(0.1, 0.03, (sx * 2.4, 4.255, PZ), STEEL_D, verts=8)]
+        for j in range(4):
+            g.append(box((0.03, 0.34, 0.5), (sx * (2.4 + 0.34 * 1) , 4.03, PZ - 0.15 + j * 0.1), STEEL))
+        # guide rail with its rack, and the strip of running lights
+        g += [box((0.18, 5.6, 0.2), (sx * 0.8, 2.8, -2.84), STEEL_D), box((0.035, 5.4, 0.02), (sx * 0.93, 2.8, -2.73), LIFT_LED)]
+        for k in range(27):
+            g.append(box((0.1, 0.07, 0.05), (sx * 0.8, 0.25 + k * 0.2, -2.72), STEEL_W))
+        # the carriage arm that holds the pad, with its piston
+        g += [box((0.2, 0.16, 0.95), (sx * 0.62, 0.24, -2.05), STEEL_D, bevel=0.02), cyl(0.045, 0.8, (sx * 0.62, 0.42, -2.1), METAL, axis='z', verts=8),
+              cyl(0.065, 0.36, (sx * 0.62, 0.42, -2.3), STEEL, axis='z', verts=8), box((0.3, 0.22, 0.16), (sx * 0.62, 0.21, -1.6), STEEL_D, bevel=0.02),
+              box((0.2, 0.03, 0.02), (sx * 0.62, 0.28, -1.515), LED_A)]
+        for sy in (-1, 1):
+            g.append(cyl(0.09, 0.12, (sx * 0.8, 0.5 + sy * 0.3, -2.7), METAL, axis='x', verts=10))                   # rollers
+        # a neon tube on the inner face of each pylon, and a junction box
+        g += [cyl(0.04, 2.2, (sx * 2.1, 1.95, PZ + 0.26), NEON_C, verts=8), box((0.12, 0.1, 0.12), (sx * 2.1, 3.08, PZ + 0.26), STEEL_D), box((0.12, 0.1, 0.12), (sx * 2.1, 0.82, PZ + 0.26), STEEL_D),
+              box((0.32, 0.42, 0.14), (sx * 2.46, 1.35, PZ + 0.3), STEEL_W, bevel=0.02), box((0.05, 0.05, 0.02), (sx * 2.38, 1.46, PZ + 0.375), LED_G), box((0.05, 0.05, 0.02), (sx * 2.48, 1.46, PZ + 0.375), LED_A),
+              box((0.2, 0.1, 0.012), (sx * 2.46, 1.26, PZ + 0.375), SHELL), box((0.2, 0.025, 0.014), (sx * 2.46, 1.24, PZ + 0.376), RED)]
+        for j in range(3):   # cable runs down the pylon face
+            xx = sx * (2.32 + j * 0.07)
+            g.append(limb((xx, 3.15, PZ + 0.27), (xx, 1.6, PZ + 0.27), 0.022, 0.022, CABLE, verts=5))
+        # thick floor cables from the pylon to the pad
+        g += swag((sx * 2.1, 0.06, -2.25), (sx * 1.3, 0.06, -1.3), 0.0, 0.05, CABLE, n=3) + swag((sx * 2.25, 0.06, -2.2), (sx * 1.75, 0.06, -0.95), 0.0, 0.04, PIPE_B, n=3)
+        # downlights under the header
+        g += [box((0.34, 0.05, 0.16), (sx * 0.9, 3.13, PZ + 0.1), NEON_C), box((0.4, 0.04, 0.22), (sx * 0.9, 3.155, PZ + 0.1), STEEL_D)]
+    g += swag((-2.3, 3.15, PZ + 0.3), (-0.2, 3.1, PZ + 0.3), 0.42, 0.03, CABLE) + swag((-0.2, 3.1, PZ + 0.3), (2.3, 3.15, PZ + 0.3), 0.5, 0.03, CABLE)
+    g += swag((-2.4, 4.2, PZ + 0.2), (-1.6, 4.5, PZ + 0.1), 0.25, 0.022, CABLE, n=4) + swag((2.4, 4.2, PZ + 0.2), (1.6, 4.5, PZ + 0.1), 0.25, 0.022, CABLE, n=4)
+    # back panel on the wall between the rails: ribs, a status frame, vents, a hazard plate
+    g += [box((1.3, 3.0, 0.06), (0, 1.6, -2.95), DARK2), box((0.95, 0.56, 0.06), (0, 2.5, -2.9), STEEL_D, bevel=0.012)]
+    for k in range(5):
+        g.append(box((1.3, 0.05, 0.03), (0, 0.4 + k * 0.62, -2.91), STEEL))
+    for k in range(6):
+        g.append(box((0.8, 0.03, 0.04), (0, 1.5 + k * 0.08, -2.9), DARK))
+    g += hazard_band(1.0, 0.16, (0, 1.2, -2.91), n=7)
+    # the carriage across the rails
+    g += [box((2.1, 0.46, 0.3), (0, 0.5, -2.62), STEEL_W, bevel=0.03)] + hazard_band(1.7, 0.16, (0, 0.5, -2.46), n=9) + bolts([-0.95, -0.5, 0.5, 0.95], 0.68, -2.46, r=0.03)
+    # a camera on the left pylon, watching the pad, and an aerial on the right
+    g += [limb((-2.2, 3.0, PZ + 0.2), (-1.95, 2.9, PZ + 0.45), 0.025, 0.025, STEEL_D, verts=6), box((0.13, 0.13, 0.32), (-1.9, 2.84, PZ + 0.55), SHELL, bevel=0.015, r=rot3(0.5, -0.5, 0)),
+          cyl(0.045, 0.04, (-1.83, 2.76, PZ + 0.69), DARK, axis='z', verts=8, r_=None), box((0.03, 0.03, 0.02), (-1.93, 2.92, PZ + 0.52), BEACON),
+          limb((2.55, 4.2, PZ - 0.2), (2.7, 5.3, PZ - 0.25), 0.02, 0.01, STEEL, verts=5), ball(0.04, (2.7, 5.3, PZ - 0.25), BEACON, seg=8, rings=5)]
+    out.append(join('KLX_liftGantry', g))
+
+    # ---- lift kiosk: the call terminal beside the pad (front faces +z)
+    KC = (0, 1.22, 0.04)
+    k = [box((0.52, 0.06, 0.42), (0, 0.03, 0), STEEL_D), box((0.36, 0.92, 0.26), (0, 0.5, -0.02), STEEL_W, bevel=0.03),
+         box((0.7, 0.5, 0.1), KC, GUNM, bevel=0.02, r=rot3(-0.5, 0, 0)), box((0.58, 0.38, 0.02), rxp((0, 0, 0.052), KC, -0.5), SCREEN, r=rot3(-0.5, 0, 0)),
+         box((0.74, 0.05, 0.14), rxp((0, 0.26, 0.02), KC, -0.5), STEEL_D, r=rot3(-0.5, 0, 0)),                        # hood
+         box((0.56, 0.05, 0.26), (0, 0.94, 0.17), STEEL_D, bevel=0.01, r=rot3(0.25, 0, 0)),                            # keypad shelf
+         box((0.1, 0.16, 0.06), (0.26, 0.7, 0.1), DARK, bevel=0.01), box((0.06, 0.012, 0.012), (0.26, 0.72, 0.135), LED_G),   # card reader
+         limb((-0.1, 0.6, -0.15), (-0.2, 0.05, -0.3), 0.035, 0.035, CABLE, verts=6), limb((-0.2, 0.05, -0.3), (-0.6, 0.04, -0.45), 0.035, 0.035, CABLE, verts=6),
+         limb((0.2, 1.4, -0.05), (0.26, 1.85, -0.1), 0.012, 0.008, STEEL, verts=5), ball(0.03, (0.26, 1.85, -0.1), BEACON, seg=8, rings=5),
+         box((0.14, 0.09, 0.008), (-0.06, 0.62, 0.115), SHELL, r=rot3(0, 0, 0.12)), box((0.1, 0.1, 0.008), (0.07, 0.42, 0.115), HAZ, r=rot3(0, 0, -0.15)),
+         box((0.12, 0.05, 0.008), (-0.07, 0.3, 0.115), RED, r=rot3(0, 0, 0.05))]
+    for kx in range(4):
+        for kz in range(3):
+            k.append(box((0.05, 0.02, 0.045), rxp((-0.17 + kx * 0.075, 0.03, -0.07 + kz * 0.065), (0, 0.94, 0.17), 0.25), LED_A if (kx == 3 and kz == 0) else STEEL_W, r=rot3(0.25, 0, 0)))
+    k.append(box((0.07, 0.022, 0.16), rxp((0.2, 0.03, 0.0), (0, 0.94, 0.17), 0.25), LED_G, r=rot3(0.25, 0, 0)))
+    k += hazard_band(0.36, 0.1, (0, 0.12, 0.115), n=4)
+    out.append(join('KLX_liftKiosk', k))
+
+    # ---- lift power cabinet: capacitors with glowing bands on top, gauges, a breaker lever, cables to the pad
+    w = [box((0.92, 1.4, 0.62), (0, 0.76, 0), STEEL_D, bevel=0.03), box((0.4, 1.1, 0.02), (-0.22, 0.8, 0.315), STEEL_W), box((0.4, 1.1, 0.02), (0.22, 0.8, 0.315), STEEL_W),
+         box((0.03, 0.2, 0.03), (0.04, 0.8, 0.335), METAL), box((0.05, 0.26, 0.05), (0.34, 1.0, 0.35), RED, r=rot3(-0.4, 0, 0)),
+         box((0.3, 0.07, 0.02), (-0.22, 0.42, 0.33), SHELL), box((0.3, 0.02, 0.022), (-0.22, 0.4, 0.331), RED),
+         cyl(0.2, 0.03, (0.2, 1.48, -0.05), DARK, verts=14), torus(0.2, 0.025, (0.2, 1.49, -0.05), STEEL, maj=14, mn=5), box((0.38, 0.02, 0.03), (0.2, 1.5, -0.05), STEEL), box((0.03, 0.02, 0.38), (0.2, 1.5, -0.05), STEEL)]
+    w += gauge((-0.26, 1.15, 0.32), r=0.09) + gauge((-0.06, 1.15, 0.32), r=0.07)
+    for j in range(3):   # capacitors
+        x = -0.3 + j * 0.2 - (0.1 if j == 2 else 0)
+        zz = 0.08 if j < 2 else -0.16
+        w += [cyl(0.085, 0.42, (x - (0.0 if j < 2 else 0.1), 1.67, zz), STEEL_W, verts=10), cyl(0.09, 0.07, (x - (0.0 if j < 2 else 0.1), 1.72, zz), NEON_C, verts=10),
+              cyl(0.05, 0.05, (x - (0.0 if j < 2 else 0.1), 1.9, zz), SHELL, verts=8), cyl(0.02, 0.06, (x - (0.0 if j < 2 else 0.1), 1.95, zz), BRASS, verts=6)]
+    for j in range(4):
+        w.append(box((0.04, 0.04, 0.02), (0.14 + j * 0.07, 1.3, 0.32), LED_G if j % 2 else LED_A))
+    w += swag((-0.3, 1.95, 0.08), (-0.75, 0.06, 0.5), -0.5, 0.035, CABLE, n=5) + swag((-0.1, 1.95, 0.08), (-0.2, 0.06, 0.75), -0.6, 0.03, PIPE_B, n=5)
+    w += hazard_band(0.92, 0.14, (0, 0.14, 0.315), n=8)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            w.append(box((0.14, 0.06, 0.14), (sx * 0.38, 0.03, sz * 0.24), RUBBER))
+    out.append(join('KLX_liftPower', w))
     # ---- floor condenser unit (a 'box' prop, ~1.1 m)
     p = [box((1.0, 0.85, 1.0), (0, 0.47, 0), STEEL_W, bevel=0.03)]
     for sx in (-1, 1):
@@ -853,77 +1001,397 @@ def render_groups(groups):
 
 # ============================================================ 0.10.0: the ten heavy weapons, same frame as the carbine
 # (grip at the origin, barrel along +z, y up). The game swaps them into the courier's hand (HVY_<id>).
+# 0.11.0 (Philip: "I want more detailed weapons"): every gun rebuilt with rails, vents, screws, scopes, shells,
+# coils and cables. Fine parts use the *Det materials: the game leaves the ink outline off those, so they stay crisp.
 HOT = mat('HotGlow', 0x7fe8ff, 2.2)
+D_STEEL = mat('SteelDet', 0x4a4f58)
+D_DARK = mat('DarkDet', 0x131418)
+D_LIGHT = mat('LightDet', 0x9aa0aa)
+D_BRASS = mat('BrassDet', 0xd8b030)
+D_HAZ = mat('HazardDet', 0xe8c020)
+D_RED = mat('RedDet', 0xb83a2a)
+D_WHITE = mat('ShellDet', 0xd8d4c8)
+D_COPPER = mat('CopperDet', 0xb86a38)
+D_WOOD = mat('WoodDet', 0x3e2c1e)
+D_ORANGE = mat('OrangeDet', 0xe0702a)
+D_BLUE = mat('BlueDet', 0x3a5a8a)
+HEAT = mat('HeatCoil', 0x3a3c42)        # the game makes these glow as the gun heats up
+AMMO = mat('AmmoLed', 0x40ff90, 2.0)    # green -> amber -> red as the ammunition runs down
+
+
+def g_bar(a, b, w, h, m, x=0.0, bevel=0.0):
+    """A box bar from a to b, both (y, z) in the gun's side plane."""
+    dy, dz = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dy, dz)
+    return box((w, h, L), (x, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2), m, bevel=bevel, r=rot3(-math.atan2(dy, dz), 0, 0))
+
+
+def g_prism(profile, w, m, x=0.0):
+    """A flat plate cut to a side profile: points (z, y), anticlockwise seen from +x, extruded w wide."""
+    bm = bmesh.new()
+    L = [bm.verts.new(B(x - w / 2, y, z)) for (z, y) in profile]
+    Rr = [bm.verts.new(B(x + w / 2, y, z)) for (z, y) in profile]
+    n = len(profile)
+    bm.faces.new(list(reversed(L))); bm.faces.new(Rr)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new([L[i], L[j], Rr[j], Rr[i]])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new('prism'); bm.to_mesh(me); bm.free()
+    o = bpy.data.objects.new('prism', me); bpy.context.collection.objects.link(o)
+    bpy.context.view_layer.objects.active = o
+    return finish(o, m)
+
+
+def g_grip(z=0.02, m=None, a=0.22, w=0.06, x=0.0):
+    c = (x, -0.1, z); R = rot3(a, 0, 0)
+    out = [box((w, 0.16, 0.07), c, m or GLOVE, bevel=0.012, r=R),
+           box((w + 0.008, 0.018, 0.08), rxp((0, -0.085, 0), c, a), STEEL_D, r=R)]
+    for k in range(4):   # finger grooves
+        for sx in (-1, 1):
+            out.append(box((0.005, 0.012, 0.05), rxp((sx * (w / 2 + 0.001), 0.045 - k * 0.03, 0), c, a), D_DARK, r=R))
+    return out
+
+
+def g_guard(z0=0.045, z1=0.135, y=-0.118, top=-0.055, x=0.0):
+    return [box((0.018, 0.012, z1 - z0 + 0.012), (x, y, (z0 + z1) / 2), D_STEEL),
+            box((0.018, top - y, 0.012), (x, (y + top) / 2, z1), D_STEEL),
+            box((0.01, 0.045, 0.012), (x, top - 0.028, z0 + 0.03), D_LIGHT, r=rot3(0.35, 0, 0))]
+
+
+def g_screws(pts, x, m=None, r=0.009):
+    return [cyl(r, 0.008, (sx * x, y, z), m or D_LIGHT, axis='x', verts=6, smooth=False) for (y, z) in pts for sx in (-1, 1)]
+
+
+def g_rail(z0, z1, y, w=0.036):
+    L = z1 - z0; n = max(3, round(L / 0.04))
+    out = [box((w * 0.8, 0.014, L), (0, y, (z0 + z1) / 2), STEEL_D)]
+    for k in range(n):
+        out.append(box((w, 0.012, L / n * 0.55), (0, y + 0.012, z0 + (k + 0.5) * L / n), D_STEEL))
+    return out
+
+
+def g_slots(z0, z1, y, x, n, h=0.03, m=None, t=0.006):
+    L = z1 - z0
+    return [box((t, h, L / n * 0.5), (sx * x, y, z0 + (k + 0.5) * L / n), m or D_DARK) for k in range(n) for sx in (-1, 1)]
+
+
+def g_topslots(z0, z1, y, n, w=0.03, m=None):
+    L = z1 - z0
+    return [box((w, 0.006, L / n * 0.5), (0, y, z0 + (k + 0.5) * L / n), m or D_DARK) for k in range(n)]
+
+
+def g_rings(z0, z1, r, n, y=0.02, m=None, t=0.012, verts=10, x=0.0):
+    return [cyl(r, t, (x, y, z0 + (z1 - z0) * (k + 0.5) / n), m or STEEL_D, axis='z', verts=verts) for k in range(n)]
+
+
+def g_label(z, y, x, w=0.05, h=0.02, m=None):
+    return [box((0.004, h, w), (sx * x, y, z), m or D_WHITE) for sx in (-1, 1)]
+
+
+def g_stripes(z0, z1, y, x, h, n=4):
+    out = []
+    for sx in (-1, 1):
+        out.append(box((0.004, h, z1 - z0), (sx * x, y, (z0 + z1) / 2), D_HAZ))
+        for k in range(n):
+            out.append(box((0.003, h, (z1 - z0) / n * 0.4), (sx * (x + 0.003), y, z0 + (k + 0.5) * (z1 - z0) / n), D_DARK, r=rot3(0.6, 0, 0)))
+    return out
+
+
+def g_dial(x, y, z, r=0.024):
+    """A small gauge on each flank."""
+    out = []
+    for sx in (-1, 1):
+        out += [cyl(r + 0.005, 0.01, (sx * x, y, z), STEEL_D, axis='x', verts=10), cyl(r, 0.006, (sx * (x + 0.004), y, z), D_WHITE, axis='x', verts=10),
+                box((0.004, r * 0.9, 0.005), (sx * (x + 0.008), y + r * 0.2, z + r * 0.2), D_RED, r=rot3(0.7, 0, 0))]
+    return out
+
+
+def carbine_parts():
+    g = [box((0.08, 0.07, 0.34), (0, -0.025, 0.1), GUNM, bevel=0.012),                        # lower receiver
+         box((0.074, 0.06, 0.44), (0, 0.035, 0.15), STEEL_D, bevel=0.012),                    # upper receiver
+         box((0.088, 0.088, 0.2), (0, 0.02, 0.37), SHELL, bevel=0.016),                        # off-white handguard
+         cyl(0.022, 0.17, (0, 0.02, 0.545), METAL, axis='z', verts=10),                        # barrel
+         box((0.04, 0.05, 0.03), (0, 0.035, 0.5), STEEL_D),                                    # gas block
+         cyl(0.037, 0.08, (0, 0.02, 0.635), GUNM, axis='z', verts=10),                         # muzzle brake
+         cyl(0.031, 0.022, (0, 0.02, 0.585), HEAT, axis='z', verts=10),                        # the ring that glows hot
+         # skeleton stock, rubber butt pad, cheek pad, an orange tape wrap to match his jacket
+         box((0.05, 0.04, 0.2), (0, 0.035, -0.17), GUNM, bevel=0.01),
+         g_bar((-0.045, -0.06), (-0.06, -0.265), 0.04, 0.028, GUNM),
+         box((0.07, 0.14, 0.03), (0, -0.005, -0.275), RUBBER, bevel=0.008),
+         box((0.056, 0.02, 0.1), (0, 0.062, -0.15), SHELL, bevel=0.006),
+         box((0.054, 0.044, 0.035), (0, 0.035, -0.225), D_ORANGE),
+         # magazine: ribs, base plate, a round counter down each side
+         box((0.056, 0.17, 0.075), (0, -0.13, 0.21), GUNM, bevel=0.008, r=rot3(-0.16, 0, 0)),
+         box((0.064, 0.02, 0.085), rxp((0, -0.09, 0), (0, -0.13, 0.21), -0.16), STEEL_W, r=rot3(-0.16, 0, 0)),
+         box((0.05, 0.1, 0.045), (0, -0.062, 0.37), GLOVE, bevel=0.01, r=rot3(-0.25, 0, 0)),   # angled fore grip
+         box((0.05, 0.05, 0.1), (0, 0.108, 0.1), GUNM, bevel=0.012),                           # optic housing
+         cyl(0.019, 0.012, (0, 0.11, 0.153), SIGHT, axis='z', verts=10), cyl(0.017, 0.01, (0, 0.11, 0.047), SIGHT, axis='z', verts=10),
+         box((0.022, 0.014, 0.14), (0, 0.072, 0.37), SIGHT),                                   # glowing sight strip on the handguard
+         box((0.012, 0.045, 0.012), (0, 0.09, 0.455), STEEL_D),                                # front sight post
+         box((0.1, 0.012, 0.022), (0, 0.06, -0.05), D_LIGHT),                                  # charging handle
+         cyl(0.016, 0.08, (0.056, 0.0, 0.4), GUNM, axis='z', verts=8), cyl(0.012, 0.01, (0.056, 0.0, 0.443), SIGHT, axis='z', verts=8),   # side lamp
+         box((0.004, 0.028, 0.075), (0.038, 0.04, 0.13), D_DARK), box((0.006, 0.008, 0.075), (0.039, 0.058, 0.13), D_BRASS),             # ejection port
+         torus(0.016, 0.005, (0, -0.088, -0.272), D_LIGHT, axis='x', maj=10, mn=4)]              # sling ring
+    for k in range(3):
+        for sx in (-1, 1):
+            g.append(box((0.004, 0.008, 0.06), rxp((sx * 0.029, 0.03 - k * 0.035, 0), (0, -0.13, 0.21), -0.16), D_STEEL, r=rot3(-0.16, 0, 0)))
+    for sx in (-1, 1):
+        g.append(box((0.004, 0.085, 0.012), rxp((sx * 0.03, -0.01, -0.024), (0, -0.13, 0.21), -0.16), AMMO, r=rot3(-0.16, 0, 0)))
+    g += g_grip() + g_guard() + g_rail(-0.04, 0.05, 0.068) + g_rail(0.16, 0.27, 0.068) + g_slots(0.29, 0.45, 0.03, 0.044, 4, h=0.028)
+    g += g_topslots(0.6, 0.67, 0.056, 2, w=0.03) + g_screws([(-0.03, -0.03), (-0.03, 0.23), (0.04, -0.05)], 0.04) + g_label(0.05, -0.02, 0.04, w=0.06, h=0.016)
+    return g
+
+
 def make_weapons():
     out = []
-    grip = lambda z=0.02: box((0.06, 0.16, 0.07), (0, -0.1, z), GLOVE, r=rot3(-0.25, 0, 0))
-    # scattergun: pump shotgun, twin barrels, wooden pump
-    out.append(join('HVY_scatter', [
-        box((0.09, 0.12, 0.3), (0, 0, 0.08), GUNM, bevel=0.015), grip(),
-        box((0.07, 0.11, 0.22), (0, -0.02, -0.17), WOOD_D, bevel=0.02, r=rot3(0.18, 0, 0)),
-        cyl(0.03, 0.5, (-0.03, 0.03, 0.46), STEEL_W, axis='z', verts=10), cyl(0.03, 0.5, (0.03, 0.03, 0.46), STEEL_W, axis='z', verts=10),
-        cyl(0.045, 0.16, (0, -0.04, 0.4), WOOD_D, axis='z', verts=10),
-        box((0.1, 0.02, 0.03), (0, 0.035, 0.7), GUNM), box((0.02, 0.03, 0.2), (0, 0.075, 0.12), SIGHT)]))
-    # plasma cutter: blocky torch, hazard band, glowing nozzle, hose under the grip
-    out.append(join('HVY_cutter', [
-        box((0.12, 0.14, 0.34), (0, 0.01, 0.12), GUNM, bevel=0.02), grip(0.0),
-        box((0.125, 0.06, 0.08), (0, 0.02, 0.2), HAZ),
-        cyl(0.055, 0.12, (0, 0.02, 0.35), STEEL_W, axis='z', verts=12), cyl(0.04, 0.08, (0, 0.02, 0.44), BRASS, axis='z', verts=12, r2=0.028),
-        cyl(0.022, 0.04, (0, 0.02, 0.49), HOT, axis='z', verts=10),
-        limb((0, -0.18, -0.0), (0, -0.3, -0.18), 0.022, 0.022, CABLE), limb((0, -0.12, 0.12), (0, -0.2, 0.0), 0.02, 0.022, CABLE),
-        box((0.1, 0.06, 0.06), (0, 0.11, 0.1), STEEL_D)]))
-    # tether blade: hilt in the fist, straight blade, coiled cable from the pommel
-    tb = [cyl(0.03, 0.16, (0, 0, 0.0), GLOVE, axis='z', verts=8), box((0.16, 0.04, 0.04), (0, 0, 0.1), BRASS, bevel=0.01),
-          box((0.012, 0.075, 0.68), (0, 0, 0.46), METAL, bevel=0.004), box((0.006, 0.02, 0.64), (0, 0.035, 0.45), HOT),
-          cyl(0.026, 0.04, (0, 0, -0.1), BRASS, axis='z', verts=8)]
-    for i in range(5):
-        tb.append(torus(0.04, 0.008, (0, -0.02 - i * 0.02, -0.16 - i * 0.03), CABLE, axis='z', maj=12, mn=5))
+    # ---- scattergun: twin barrels under a pierced heat shield, wooden stock and pump, spare shells on the stock and flanks
+    s = [box((0.09, 0.12, 0.3), (0, 0, 0.08), GUNM, bevel=0.015),
+         box((0.07, 0.085, 0.12), (0, -0.01, -0.11), WOOD_D, bevel=0.02, r=rot3(0.12, 0, 0)),
+         box((0.072, 0.125, 0.16), (0, -0.035, -0.23), WOOD_D, bevel=0.022, r=rot3(0.2, 0, 0)),
+         box((0.076, 0.135, 0.028), rxp((0, 0, -0.09), (0, -0.035, -0.23), 0.2), RUBBER, bevel=0.006, r=rot3(0.2, 0, 0)),
+         cyl(0.03, 0.5, (-0.031, 0.03, 0.46), STEEL_W, axis='z', verts=12), cyl(0.03, 0.5, (0.031, 0.03, 0.46), STEEL_W, axis='z', verts=12),
+         cyl(0.034, 0.03, (-0.031, 0.03, 0.692), HEAT, axis='z', verts=12), cyl(0.034, 0.03, (0.031, 0.03, 0.692), HEAT, axis='z', verts=12),
+         cyl(0.021, 0.012, (-0.031, 0.03, 0.708), D_DARK, axis='z', verts=10), cyl(0.021, 0.012, (0.031, 0.03, 0.708), D_DARK, axis='z', verts=10),
+         box((0.012, 0.012, 0.46), (0, 0.062, 0.46), STEEL_D),                                  # rib between the barrels
+         cyl(0.022, 0.4, (0, -0.03, 0.42), STEEL_D, axis='z', verts=10), cyl(0.026, 0.02, (0, -0.03, 0.625), D_LIGHT, axis='z', verts=10),   # tube magazine
+         cyl(0.048, 0.17, (0, -0.035, 0.4), WOOD_D, axis='z', verts=12),                         # pump
+         box((0.11, 0.03, 0.03), (0, 0.03, 0.3), GUNM), box((0.11, 0.085, 0.025), (0, 0.01, 0.64), GUNM, bevel=0.006),   # barrel bands
+         box((0.094, 0.01, 0.24), (0, 0.068, 0.46), STEEL_D),                                    # heat shield
+         cyl(0.009, 0.014, (0, 0.074, 0.69), D_BRASS, verts=6, smooth=False),                    # bead sight
+         box((0.03, 0.03, 0.03), (0, 0.075, 0.02), GUNM), box((0.014, 0.012, 0.008), (0, 0.086, 0.02), SIGHT),            # ghost ring sight
+         box((0.004, 0.05, 0.16), (0.046, 0.0, 0.1), STEEL_W), box((0.004, 0.05, 0.16), (-0.046, 0.0, 0.1), STEEL_W),      # side plates
+         box((0.004, 0.03, 0.075), (0.048, 0.03, 0.14), D_DARK), box((0.05, 0.006, 0.1), (0, -0.061, 0.16), D_DARK)]       # ejection and loading ports
+    s += g_rings(0.33, 0.47, 0.05, 5, y=-0.035, m=D_WOOD, t=0.008, verts=12)                   # pump grooves
+    s += g_topslots(0.36, 0.56, 0.074, 7, w=0.06)                                               # holes in the heat shield
+    for k in range(4):   # shell holders on both flanks: red cases, brass bases
+        for sx in (-1, 1):
+            z = 0.02 + k * 0.034
+            s += [cyl(0.014, 0.05, (sx * 0.064, 0.005, z), D_RED, verts=8), cyl(0.0145, 0.014, (sx * 0.064, -0.024, z), D_BRASS, verts=8)]
+    for sx in (-1, 1):
+        s.append(box((0.012, 0.02, 0.15), (sx * 0.056, 0.0, 0.07), STEEL_D))
+    for k in range(3):   # three more on top of the stock
+        z = -0.14 - k * 0.036
+        s += [cyl(0.014, 0.05, (0.0, 0.052 - k * 0.006, z), D_RED, axis='x', verts=8), cyl(0.0145, 0.014, (0.03, 0.052 - k * 0.006, z), D_BRASS, axis='x', verts=8)]
+    s.append(box((0.076, 0.03, 0.12), (0, 0.035, -0.175), STEEL_D, r=rot3(0.12, 0, 0)))
+    for k in range(3):   # wood grain
+        for sx in (-1, 1):
+            s.append(box((0.004, 0.006, 0.11), rxp((sx * 0.037, 0.03 - k * 0.035, 0.01), (0, -0.035, -0.23), 0.2), D_WOOD, r=rot3(0.2, 0, 0)))
+    s += g_grip() + g_guard() + g_screws([(0.04, -0.04), (0.04, 0.2), (-0.04, 0.2)], 0.05)
+    out.append(join('HVY_scatter', s))
+
+    # ---- plasma cutter: a dock worker's torch. Gas bottle on top, finned nozzle that glows, hoses, gauges, hazard tape
+    c = [box((0.12, 0.14, 0.34), (0, 0.01, 0.12), GUNM, bevel=0.02),
+         box((0.126, 0.05, 0.2), (0, 0.066, 0.16), SHELL, bevel=0.012),                          # worn white cowl
+         cyl(0.042, 0.24, (0, 0.135, 0.04), BLUE, axis='z', verts=12),                           # gas bottle
+         cyl(0.03, 0.03, (0, 0.135, 0.172), STEEL_W, axis='z', verts=10, r2=0.016), cyl(0.014, 0.04, (0, 0.135, 0.2), BRASS, axis='z', verts=8),
+         cyl(0.02, 0.012, (0, 0.165, 0.2), D_RED, verts=8),                                      # valve wheel
+         cyl(0.043, 0.01, (0, 0.135, -0.082), STEEL_D, axis='z', verts=12),
+         cyl(0.055, 0.14, (0, 0.02, 0.35), STEEL_W, axis='z', verts=12),                         # nozzle body
+         cyl(0.04, 0.08, (0, 0.02, 0.45), BRASS, axis='z', verts=12, r2=0.026),
+         cyl(0.02, 0.04, (0, 0.02, 0.5), HOT, axis='z', verts=10),
+         limb((0, -0.17, -0.03), (0, -0.2, -0.11), 0.018, 0.018, CABLE, verts=8), limb((0, -0.2, -0.11), (0, -0.12, -0.16), 0.018, 0.018, CABLE, verts=8), limb((0, -0.12, -0.16), (0, -0.03, -0.13), 0.018, 0.018, CABLE, verts=8),
+         limb((0.03, 0.135, 0.22), (0.05, 0.08, 0.3), 0.011, 0.011, CABLE, verts=6), limb((0.05, 0.08, 0.3), (0.045, 0.045, 0.36), 0.011, 0.011, CABLE, verts=6),
+         limb((-0.03, 0.135, 0.22), (-0.055, 0.07, 0.3), 0.011, 0.011, D_COPPER, verts=6), limb((-0.055, 0.07, 0.3), (-0.045, 0.04, 0.37), 0.011, 0.011, D_COPPER, verts=6),
+         box((0.1, 0.07, 0.1), (0, -0.01, -0.09), STEEL_D, bevel=0.015),                          # power pack at the back
+         box((0.06, 0.012, 0.03), (0, 0.03, -0.142), AMMO),
+         box((0.016, 0.016, 0.2), (0.05, 0.11, 0.3), D_STEEL, r=rot3(-0.25, 0, 0)), box((0.016, 0.016, 0.2), (-0.05, 0.11, 0.3), D_STEEL, r=rot3(-0.25, 0, 0)),   # carry bars
+         box((0.12, 0.016, 0.016), (0, 0.086, 0.395), D_STEEL)]
+    c += g_rings(0.3, 0.41, 0.064, 5, y=0.02, m=HEAT, t=0.01, verts=12)                          # cooling fins: these glow
+    c += g_rings(-0.05, 0.13, 0.045, 2, y=0.135, m=D_STEEL, t=0.012, verts=12)                   # bottle straps
+    for a in (0.5, 2.6, 4.7):   # nozzle guard prongs
+        c.append(limb((math.cos(a) * 0.045, 0.02 + math.sin(a) * 0.045, 0.42), (math.cos(a) * 0.036, 0.02 + math.sin(a) * 0.036, 0.53), 0.007, 0.005, D_STEEL, verts=5))
+    c += g_stripes(-0.02, 0.12, -0.035, 0.061, 0.035, n=5) + g_dial(0.062, 0.03, 0.2) + g_label(0.06, 0.03, 0.061, w=0.07, h=0.022)
+    c += g_grip(0.0) + g_guard(0.03, 0.125) + g_screws([(0.06, -0.03), (-0.045, 0.26), (0.06, 0.27)], 0.061)
+    out.append(join('HVY_cutter', c))
+
+    # ---- tether blade: wrapped hilt, guard with two emitters, a long blade with a fuller and a lit edge, cable reel on the pommel
+    tb = [cyl(0.03, 0.17, (0, 0, 0.0), GLOVE, axis='z', verts=10),
+          box((0.17, 0.05, 0.035), (0, 0, 0.1), STEEL_D, bevel=0.01), box((0.03, 0.06, 0.03), (0.09, 0, 0.1), BRASS, bevel=0.006), box((0.03, 0.06, 0.03), (-0.09, 0, 0.1), BRASS, bevel=0.006),
+          box((0.012, 0.03, 0.012), (0.09, 0, 0.12), HOT), box((0.012, 0.03, 0.012), (-0.09, 0, 0.12), HOT),
+          box((0.03, 0.088, 0.045), (0, 0, 0.14), BRASS, bevel=0.006),                           # collar
+          g_prism([(0.15, -0.037), (0.78, -0.037), (0.9, 0.037), (0.15, 0.037)], 0.014, STEEL_W),   # blade with a slanted tip
+          g_prism([(0.15, 0.026), (0.875, 0.026), (0.915, 0.046), (0.15, 0.046)], 0.007, HOT),     # lit edge
+          box((0.018, 0.012, 0.6), (0, -0.038, 0.46), D_BRASS),                                  # conduit along the spine
+          cyl(0.034, 0.03, (0, 0, -0.1), BRASS, axis='z', verts=10),
+          cyl(0.05, 0.012, (0.022, 0, -0.15), STEEL_D, axis='x', verts=12), cyl(0.05, 0.012, (-0.022, 0, -0.15), STEEL_D, axis='x', verts=12),   # reel
+          cyl(0.04, 0.034, (0, 0, -0.15), CABLE, axis='x', verts=12), cyl(0.012, 0.07, (0, 0, -0.15), D_LIGHT, axis='x', verts=6),
+          limb((0, -0.04, -0.17), (0.03, -0.1, -0.24), 0.009, 0.009, CABLE, verts=6), limb((0.03, -0.1, -0.24), (0.0, -0.17, -0.2), 0.009, 0.008, CABLE, verts=6),
+          limb((0.0, -0.17, -0.2), (-0.03, -0.2, -0.1), 0.008, 0.007, CABLE, verts=6)]
+    tb += g_rings(-0.07, 0.07, 0.033, 6, y=0.0, m=D_LIGHT, t=0.006)                              # grip wrap
+    for sx in (-1, 1):
+        tb.append(box((0.004, 0.014, 0.5), (sx * 0.0075, -0.008, 0.44), D_DARK))                  # fuller
+    for k in range(4):   # nodes down the spine
+        tb += [box((0.024, 0.02, 0.03), (0, -0.04, 0.24 + k * 0.14), STEEL_D), box((0.026, 0.008, 0.012), (0, -0.04, 0.24 + k * 0.14), HOT)]
     out.append(join('HVY_blade', tb))
-    # EMP launcher: stubby grenade launcher with a drum and blue cells
-    out.append(join('HVY_emp', [
-        box((0.1, 0.12, 0.22), (0, 0, 0.06), GUNM, bevel=0.02), grip(),
-        cyl(0.09, 0.12, (0, -0.02, 0.16), STEEL_D, axis='z', verts=12), cyl(0.06, 0.3, (0, 0.03, 0.32), GUNM, axis='z', verts=12),
-        cyl(0.045, 0.02, (0, 0.03, 0.475), HOT, axis='z', verts=12),
-        box((0.03, 0.03, 0.06), (0.07, -0.02, 0.16), HOT), box((0.03, 0.03, 0.06), (-0.07, -0.02, 0.16), HOT),
-        box((0.08, 0.08, 0.16), (0, -0.01, -0.14), GUNM, bevel=0.02)]))
-    # arc caster: chunky gun, glass coil, three prongs
-    ac = [box((0.12, 0.14, 0.32), (0, 0.01, 0.1), GUNM, bevel=0.02), grip(),
-          box((0.125, 0.05, 0.07), (0, 0.04, 0.0), HAZ),
-          cyl(0.05, 0.16, (0, 0.03, 0.28), HOT, axis='z', verts=12), cyl(0.07, 0.04, (0, 0.03, 0.38), STEEL_W, axis='z', verts=12)]
-    for a in (0, 2.094, 4.189):
-        ac.append(box((0.02, 0.02, 0.12), (math.cos(a) * 0.05, 0.03 + math.sin(a) * 0.05, 0.45), METAL))
-    ac.append(box((0.08, 0.08, 0.14), (0, -0.01, -0.13), GUNM, bevel=0.02))
+
+    # ---- EMP launcher: a six-shot revolving drum, fat ringed barrel, ladder sight, folding wire stock, battery pack
+    e = [box((0.1, 0.12, 0.22), (0, 0, 0.06), GUNM, bevel=0.02),
+         cyl(0.07, 0.14, (0, -0.01, 0.17), STEEL_D, axis='z', verts=12),                          # drum core
+         cyl(0.062, 0.3, (0, 0.03, 0.34), GUNM, axis='z', verts=12),                              # barrel
+         cyl(0.07, 0.035, (0, 0.03, 0.47), STEEL_W, axis='z', verts=12), cyl(0.047, 0.02, (0, 0.03, 0.488), HOT, axis='z', verts=12),
+         cyl(0.064, 0.025, (0, 0.03, 0.26), HAZ, axis='z', verts=12),
+         cyl(0.011, 0.2, (0.02, 0.035, -0.15), STEEL_W, axis='z', verts=6), cyl(0.011, 0.2, (-0.02, 0.035, -0.15), STEEL_W, axis='z', verts=6),   # wire stock
+         cyl(0.011, 0.2, (0, -0.04, -0.15), STEEL_W, axis='z', verts=6),
+         box((0.07, 0.13, 0.03), (0, -0.005, -0.255), RUBBER, bevel=0.008), box((0.06, 0.1, 0.03), (0, 0.0, -0.055), STEEL_D),
+         box((0.05, 0.1, 0.05), (0, -0.085, 0.37), GLOVE, bevel=0.012),                            # fore grip
+         box((0.035, 0.07, 0.11), (0.066, 0.01, 0.02), STEEL_D, bevel=0.008), box((0.006, 0.012, 0.07), (0.085, 0.02, 0.02), AMMO),    # battery
+         limb((0.07, 0.04, 0.07), (0.065, 0.07, 0.2), 0.008, 0.008, CABLE, verts=5), limb((0.065, 0.07, 0.2), (0.05, 0.07, 0.29), 0.008, 0.008, CABLE, verts=5),
+         box((0.008, 0.07, 0.008), (0.022, 0.125, 0.3), D_STEEL), box((0.008, 0.07, 0.008), (-0.022, 0.125, 0.3), D_STEEL)]             # ladder sight
+    for k in range(3):
+        e.append(box((0.05, 0.006, 0.008), (0, 0.105 + k * 0.022, 0.3), D_LIGHT))
+    for k in range(6):   # the six chambers, each with a blue cell showing
+        a = k / 6 * math.tau + 0.52
+        e += [cyl(0.03, 0.145, (math.cos(a) * 0.058, -0.01 + math.sin(a) * 0.058, 0.17), STEEL_W, axis='z', verts=8),
+              cyl(0.019, 0.012, (math.cos(a) * 0.058, -0.01 + math.sin(a) * 0.058, 0.245), HOT, axis='z', verts=8)]
+    e += g_rings(0.3, 0.44, 0.068, 3, y=0.03, m=STEEL_D, t=0.016, verts=12) + [cyl(0.066, 0.008, (0, 0.03, 0.345), HOT, axis='z', verts=12), cyl(0.066, 0.008, (0, 0.03, 0.392), HOT, axis='z', verts=12)]
+    e += g_grip() + g_guard() + g_screws([(0.04, -0.03), (-0.035, 0.0)], 0.051) + g_label(0.02, 0.035, -0.051, w=0.06, h=0.02)
+    out.append(join('HVY_emp', e))
+
+    # ---- arc caster: a glass coil wound in copper, capacitors on top, three prongs on ceramic insulators
+    ac = [box((0.12, 0.14, 0.32), (0, 0.01, 0.1), GUNM, bevel=0.02),
+          cyl(0.046, 0.17, (0, 0.03, 0.29), HOT, axis='z', verts=12),
+          cyl(0.072, 0.03, (0, 0.03, 0.385), STEEL_W, axis='z', verts=12), cyl(0.072, 0.03, (0, 0.03, 0.262), STEEL_W, axis='z', verts=12),
+          box((0.08, 0.08, 0.12), (0, -0.01, -0.12), GUNM, bevel=0.02), box((0.086, 0.09, 0.025), (0, -0.01, -0.185), RUBBER, bevel=0.006),
+          box((0.11, 0.012, 0.16), (0, 0.086, 0.07), STEEL_D),                                    # capacitor tray
+          box((0.012, 0.012, 0.15), (0, 0.126, 0.07), D_COPPER),                                  # bus bar
+          limb((0.03, 0.115, 0.15), (0.05, 0.1, 0.22), 0.009, 0.009, CABLE, verts=5), limb((0.05, 0.1, 0.22), (0.045, 0.08, 0.265), 0.009, 0.009, CABLE, verts=5),
+          limb((-0.03, 0.115, 0.15), (-0.05, 0.1, 0.22), 0.009, 0.009, D_RED, verts=5), limb((-0.05, 0.1, 0.22), (-0.045, 0.08, 0.265), 0.009, 0.009, D_RED, verts=5),
+          box((0.04, 0.03, 0.05), (0, 0.1, -0.035), STEEL_W, bevel=0.006), box((0.02, 0.01, 0.03), (0, 0.118, -0.035), AMMO),    # charge meter
+          box((0.012, 0.05, 0.012), (0.064, 0.05, 0.06), D_RED, r=rot3(0.5, 0, 0)), box((0.02, 0.03, 0.04), (0.062, 0.02, 0.05), STEEL_D)]   # knife switch
+    for sx in (-1, 1):   # two capacitors
+        ac += [cyl(0.027, 0.13, (sx * 0.03, 0.115, 0.07), STEEL_W, axis='z', verts=10), cyl(0.028, 0.02, (sx * 0.03, 0.115, 0.07), D_RED, axis='z', verts=10),
+               cyl(0.02, 0.012, (sx * 0.03, 0.115, 0.14), BRASS, axis='z', verts=8), cyl(0.02, 0.012, (sx * 0.03, 0.115, 0.0), BRASS, axis='z', verts=8)]
+    for k in range(6):   # copper windings round the coil
+        ac.append(torus(0.049, 0.007, (0, 0.03, 0.285 + k * 0.017), D_COPPER, axis='z', maj=12, mn=4))
+    for a in (0.52, 2.62, 4.71):
+        cx, sy = math.cos(a), math.sin(a)
+        ac += [cyl(0.02, 0.016, (cx * 0.05, 0.03 + sy * 0.05, 0.405), SHELL, axis='z', verts=8), cyl(0.016, 0.012, (cx * 0.05, 0.03 + sy * 0.05, 0.42), SHELL, axis='z', verts=8),
+               limb((cx * 0.05, 0.03 + sy * 0.05, 0.42), (cx * 0.03, 0.03 + sy * 0.03, 0.53), 0.011, 0.005, METAL, verts=6),
+               ball(0.01, (cx * 0.03, 0.03 + sy * 0.03, 0.53), HOT, seg=6, rings=4)]
+    ac += g_stripes(-0.03, 0.1, -0.03, 0.061, 0.035, n=5) + g_dial(0.062, 0.035, 0.18) + g_label(0.0, 0.04, -0.061, w=0.07, h=0.022)
+    ac += g_grip() + g_guard() + g_screws([(0.06, -0.04), (0.06, 0.24), (-0.045, 0.24)], 0.061)
     out.append(join('HVY_arc', ac))
-    # line rifle: long marksman rifle with a scope
-    out.append(join('HVY_line', [
-        box((0.07, 0.1, 0.5), (0, 0, 0.14), GUNM, bevel=0.012), grip(),
-        box((0.06, 0.1, 0.24), (0, -0.02, -0.2), GUNM, bevel=0.02, r=rot3(0.12, 0, 0)),
-        cyl(0.02, 0.44, (0, 0.02, 0.6), STEEL_W, axis='z', verts=8), cyl(0.032, 0.08, (0, 0.02, 0.84), GUNM, axis='z', verts=8),
-        cyl(0.03, 0.22, (0, 0.1, 0.14), STEEL_D, axis='z', verts=10), cyl(0.028, 0.012, (0, 0.1, 0.255), SIGHT, axis='z', verts=10),
-        box((0.05, 0.1, 0.06), (0, -0.1, 0.22), GUNM)]))
-    # twin sidearms: two pistols side by side
+
+    # ---- line rifle: twin rails with a lit core, white shroud, big scope, skeleton stock, folded bipod
+    ln = [box((0.07, 0.085, 0.5), (0, -0.008, 0.14), GUNM, bevel=0.012),
+          box((0.066, 0.05, 0.36), (0, 0.045, 0.2), SHELL, bevel=0.012),
+          box((0.014, 0.055, 0.48), (0.022, 0.02, 0.62), STEEL_W), box((0.014, 0.055, 0.48), (-0.022, 0.02, 0.62), STEEL_W),   # the rails
+          box((0.012, 0.014, 0.44), (0, 0.02, 0.62), HOT),
+          box((0.078, 0.085, 0.07), (0, 0.02, 0.86), GUNM, bevel=0.01), box((0.02, 0.03, 0.012), (0, 0.02, 0.897), D_DARK),
+          box((0.05, 0.04, 0.03), (0, 0.02, 0.815), HEAT),
+          # scope: bells, turrets, lenses, ring mounts
+          cyl(0.028, 0.24, (0, 0.118, 0.14), STEEL_D, axis='z', verts=12), cyl(0.04, 0.07, (0, 0.118, 0.285), STEEL_D, axis='z', verts=12, r2=0.042),
+          cyl(0.034, 0.05, (0, 0.118, 0.0), STEEL_D, axis='z', verts=12), cyl(0.035, 0.012, (0, 0.118, 0.318), SIGHT, axis='z', verts=12), cyl(0.028, 0.01, (0, 0.118, -0.028), SIGHT, axis='z', verts=12),
+          cyl(0.015, 0.03, (0, 0.155, 0.14), D_LIGHT, verts=8), cyl(0.015, 0.03, (0.038, 0.118, 0.14), D_LIGHT, axis='x', verts=8),
+          box((0.04, 0.05, 0.025), (0, 0.092, 0.07), GUNM), box((0.04, 0.05, 0.025), (0, 0.092, 0.21), GUNM),
+          # skeleton stock
+          box((0.05, 0.035, 0.26), (0, 0.02, -0.23), GUNM, bevel=0.008), g_bar((-0.04, -0.1), (-0.095, -0.355), 0.04, 0.028, GUNM),
+          box((0.066, 0.16, 0.03), (0, -0.03, -0.365), RUBBER, bevel=0.008), box((0.056, 0.03, 0.12), (0, 0.055, -0.21), SHELL, bevel=0.008),
+          cyl(0.012, 0.02, (0.036, 0.045, -0.21), D_LIGHT, axis='x', verts=6),
+          # magazine, bolt, bipod
+          box((0.05, 0.11, 0.07), (0, -0.1, 0.22), GUNM, bevel=0.006), box((0.056, 0.016, 0.076), (0, -0.158, 0.22), STEEL_W),
+          box((0.004, 0.06, 0.012), (0.027, -0.1, 0.2), AMMO), box((0.004, 0.06, 0.012), (-0.027, -0.1, 0.2), AMMO),
+          cyl(0.008, 0.06, (0.06, 0.02, 0.06), D_LIGHT, axis='x', verts=6), ball(0.016, (0.095, 0.02, 0.06), STEEL_D, seg=8, rings=5),
+          box((0.06, 0.03, 0.04), (0, -0.025, 0.43), STEEL_D),
+          limb((0.03, -0.035, 0.43), (0.036, -0.05, 0.7), 0.011, 0.009, STEEL_W, verts=6), limb((-0.03, -0.035, 0.43), (-0.036, -0.05, 0.7), 0.011, 0.009, STEEL_W, verts=6),
+          box((0.02, 0.012, 0.03), (0.036, -0.055, 0.71), RUBBER), box((0.02, 0.012, 0.03), (-0.036, -0.055, 0.71), RUBBER)]
+    for k in range(4):   # clamps that hold the rails
+        ln.append(box((0.072, 0.07, 0.022), (0, 0.02, 0.44 + k * 0.105), GUNM, bevel=0.005))
+    for k in range(5):   # charge ticks along the shroud
+        ln += [box((0.004, 0.014, 0.03), (0.034, 0.05, 0.08 + k * 0.05), HOT), box((0.004, 0.014, 0.03), (-0.034, 0.05, 0.08 + k * 0.05), HOT)]
+    ln += g_rail(0.03, 0.26, 0.072, w=0.03) + g_slots(0.3, 0.38, -0.005, 0.036, 3, h=0.03) + g_label(0.12, -0.02, 0.036, w=0.09, h=0.018)
+    ln += g_grip() + g_guard() + g_screws([(-0.03, -0.06), (-0.03, 0.3), (0.045, 0.34)], 0.036)
+    out.append(join('HVY_line', ln))
+
+    # ---- twin sidearms: two heavy pistols with compensators, serrated slides, long magazines and lamps under the barrels
     tw = []
     for sx in (-0.09, 0.09):
-        tw += [box((0.05, 0.07, 0.26), (sx, 0.01, 0.1), STEEL_W, bevel=0.01), box((0.045, 0.13, 0.06), (sx, -0.07, 0.0), GLOVE, r=rot3(-0.2, 0, 0)),
-               box((0.046, 0.03, 0.05), (sx, -0.13, -0.02), BRASS), box((0.01, 0.015, 0.08), (sx, 0.05, 0.12), SIGHT)]
+        tw += [box((0.05, 0.046, 0.27), (sx, 0.032, 0.1), STEEL_W, bevel=0.008),                  # slide
+               box((0.046, 0.04, 0.2), (sx, -0.006, 0.07), GUNM, bevel=0.006),                     # frame
+               box((0.054, 0.056, 0.06), (sx, 0.03, 0.265), GUNM, bevel=0.008),                    # compensator
+               cyl(0.013, 0.02, (sx, 0.034, 0.3), D_DARK, axis='z', verts=8),
+               box((0.03, 0.03, 0.08), (sx, -0.042, 0.15), GUNM, bevel=0.005), cyl(0.011, 0.01, (sx, -0.042, 0.193), SIGHT, axis='z', verts=8),   # lamp
+               box((0.012, 0.014, 0.012), (sx, 0.064, 0.215), SIGHT), box((0.03, 0.014, 0.014), (sx, 0.062, -0.02), D_DARK),                         # sights
+               box((0.012, 0.03, 0.02), (sx, 0.045, -0.045), D_STEEL, r=rot3(-0.4, 0, 0)),         # hammer
+               box((0.004, 0.022, 0.06), (sx + 0.026, 0.036, 0.09), D_DARK), box((0.052, 0.006, 0.16), (sx, 0.012, 0.11), D_BRASS),                  # port, brass line
+               box((0.03, 0.006, 0.02), (sx, 0.058, 0.25), D_DARK), box((0.03, 0.006, 0.02), (sx, 0.058, 0.28), D_DARK),                             # comp slots
+               box((0.046, 0.05, 0.062), rxp((0, -0.085, 0), (sx, -0.1, 0.0), 0.2), BRASS, bevel=0.006, r=rot3(0.2, 0, 0)),                        # long magazine
+               box((0.004, 0.03, 0.01), rxp((0.024, -0.085, 0), (sx, -0.1, 0.0), 0.2), AMMO, r=rot3(0.2, 0, 0)),
+               box((0.004, 0.03, 0.01), rxp((-0.024, -0.085, 0), (sx, -0.1, 0.0), 0.2), AMMO, r=rot3(0.2, 0, 0))]
+        tw += g_grip(0.0, a=0.2, w=0.045, x=sx) + g_guard(0.035, 0.105, y=-0.085, top=-0.03, x=sx)
+        for k in range(5):
+            for s2 in (-1, 1):
+                tw.append(box((0.004, 0.036, 0.007), (sx + s2 * 0.025, 0.034, -0.02 + k * 0.014), D_DARK))
     out.append(join('HVY_twin', tw))
-    # cable launcher: short wide tube on a pistol frame, hazard stripes
-    out.append(join('HVY_cable', [
-        box((0.08, 0.1, 0.18), (0, -0.01, 0.04), GUNM, bevel=0.015), grip(),
-        cyl(0.075, 0.38, (0, 0.05, 0.22), STEEL_W, axis='z', verts=14), cyl(0.085, 0.05, (0, 0.05, 0.41), GUNM, axis='z', verts=14),
-        cyl(0.077, 0.06, (0, 0.05, 0.12), HAZ, axis='z', verts=14), cyl(0.05, 0.02, (0, 0.05, 0.43), LED_A, axis='z', verts=12)]))
-    # grapple: pistol with a barrel spool and a three-claw hook on the front
-    gp = [box((0.08, 0.11, 0.26), (0, 0, 0.08), GUNM, bevel=0.015), grip(),
-          cyl(0.06, 0.08, (0, 0.0, 0.1), BRASS, axis='x', verts=12), cyl(0.025, 0.2, (0, 0.02, 0.3), STEEL_W, axis='z', verts=8),
-          cyl(0.03, 0.06, (0, 0.02, 0.42), METAL, axis='z', verts=8)]
-    for a in (0, 2.094, 4.189):
-        gp.append(limb((0, 0.02, 0.44), (math.cos(a) * 0.07, 0.02 + math.sin(a) * 0.07, 0.52), 0.012, 0.008, METAL, verts=6))
+
+    # ---- cable launcher: a banded tube with a hook in the mouth, a cable reel on the side, flip sight, shoulder pad
+    cb = [box((0.08, 0.1, 0.18), (0, -0.01, 0.04), GUNM, bevel=0.015),
+          cyl(0.075, 0.38, (0, 0.05, 0.22), STEEL_W, axis='z', verts=14), cyl(0.086, 0.05, (0, 0.05, 0.41), GUNM, axis='z', verts=14),
+          cyl(0.077, 0.06, (0, 0.05, 0.13), HAZ, axis='z', verts=14), cyl(0.06, 0.02, (0, 0.05, 0.432), LED_A, axis='z', verts=12),
+          cyl(0.07, 0.03, (0, 0.05, 0.015), STEEL_D, axis='z', verts=14), cyl(0.05, 0.03, (0, 0.05, -0.01), D_DARK, axis='z', verts=12),
+          box((0.09, 0.11, 0.04), (0, 0.04, -0.05), RUBBER, bevel=0.012),                           # shoulder pad
+          box((0.05, 0.1, 0.05), (0, -0.07, 0.3), GLOVE, bevel=0.012),                               # fore grip
+          # the reel on the right flank, cable wound on it, a crank
+          cyl(0.07, 0.012, (0.085, 0.04, 0.2), STEEL_D, axis='x', verts=14), cyl(0.07, 0.012, (0.135, 0.04, 0.2), STEEL_D, axis='x', verts=14),
+          cyl(0.056, 0.04, (0.11, 0.04, 0.2), CABLE, axis='x', verts=12), cyl(0.014, 0.03, (0.155, 0.04, 0.2), D_LIGHT, axis='x', verts=6),
+          box((0.012, 0.06, 0.014), (0.165, 0.065, 0.2), D_STEEL), cyl(0.011, 0.03, (0.18, 0.09, 0.2), D_RED, axis='x', verts=6),
+          limb((0.11, 0.09, 0.22), (0.085, 0.11, 0.33), 0.01, 0.01, CABLE, verts=5), limb((0.085, 0.11, 0.33), (0.04, 0.115, 0.4), 0.01, 0.01, CABLE, verts=5),
+          # flip sight with an amber reticle
+          box((0.05, 0.012, 0.03), (0, 0.13, 0.2), STEEL_D), box((0.006, 0.06, 0.006), (0.02, 0.16, 0.2), D_STEEL), box((0.006, 0.06, 0.006), (-0.02, 0.16, 0.2), D_STEEL),
+          box((0.046, 0.006, 0.006), (0, 0.19, 0.2), D_STEEL), box((0.026, 0.026, 0.004), (0, 0.16, 0.2), LED_A),
+          box((0.012, 0.016, 0.3), (0, 0.128, 0.24), D_STEEL)]
+    cb += g_rings(0.2, 0.38, 0.08, 3, y=0.05, m=STEEL_D, t=0.018, verts=14)
+    for k in range(7):   # dark slashes on the yellow band
+        a = k / 7 * math.tau
+        cb.append(box((0.012, 0.012, 0.05), (math.cos(a) * 0.076, 0.05 + math.sin(a) * 0.076, 0.13), D_DARK, r=rot3(0, 0, a)))
+    for a in (0.52, 2.62, 4.71):   # hook prongs in the mouth
+        cb.append(limb((math.cos(a) * 0.02, 0.05 + math.sin(a) * 0.02, 0.43), (math.cos(a) * 0.045, 0.05 + math.sin(a) * 0.045, 0.475), 0.009, 0.004, METAL, verts=5))
+    cb += g_grip() + g_guard() + g_screws([(-0.03, -0.02), (-0.03, 0.1)], 0.041) + g_label(0.04, 0.0, 0.041, w=0.06, h=0.018)
+    out.append(join('HVY_cable', cb))
+
+    # ---- grapple: a winch drum on top, gas bottle under the tube, and a three-barbed hook
+    gp = [box((0.08, 0.11, 0.26), (0, 0, 0.08), GUNM, bevel=0.015),
+          cyl(0.06, 0.012, (0.05, 0.085, 0.06), BRASS, axis='x', verts=14), cyl(0.06, 0.012, (-0.05, 0.085, 0.06), BRASS, axis='x', verts=14),
+          cyl(0.048, 0.09, (0, 0.085, 0.06), CABLE, axis='x', verts=12), cyl(0.014, 0.13, (0, 0.085, 0.06), D_LIGHT, axis='x', verts=6),
+          box((0.012, 0.05, 0.012), (0.072, 0.105, 0.06), D_STEEL), cyl(0.01, 0.03, (0.085, 0.13, 0.06), D_RED, axis='x', verts=6),   # crank
+          cyl(0.028, 0.22, (0, 0.02, 0.31), STEEL_W, axis='z', verts=10), cyl(0.037, 0.09, (0, 0.02, 0.25), STEEL_D, axis='z', verts=10),
+          cyl(0.033, 0.02, (0, 0.02, 0.405), D_LIGHT, axis='z', verts=10),
+          cyl(0.026, 0.15, (0, -0.045, 0.28), RED, axis='z', verts=10), cyl(0.014, 0.03, (0, -0.045, 0.365), BRASS, axis='z', verts=8),   # gas bottle
+          cyl(0.03, 0.07, (0, 0.02, 0.44), METAL, axis='z', verts=8), cyl(0.012, 0.06, (0, 0.02, 0.5), METAL, axis='z', verts=6, r2=0.003),
+          limb((0, 0.13, 0.09), (0, 0.09, 0.25), 0.008, 0.008, CABLE, verts=5), limb((0, 0.09, 0.25), (0, 0.052, 0.4), 0.008, 0.008, CABLE, verts=5),
+          torus(0.016, 0.005, (0, 0.062, 0.33), D_LIGHT, axis='z', maj=8, mn=4),
+          box((0.06, 0.07, 0.1), (0, -0.01, -0.1), STEEL_D, bevel=0.012), box((0.04, 0.012, 0.03), (0, 0.03, -0.1), AMMO)]
+    for a in (0.52, 2.62, 4.71):
+        cx, sy = math.cos(a), math.sin(a)
+        gp += [limb((cx * 0.02, 0.02 + sy * 0.02, 0.45), (cx * 0.085, 0.02 + sy * 0.085, 0.5), 0.013, 0.01, METAL, verts=6),
+               limb((cx * 0.085, 0.02 + sy * 0.085, 0.5), (cx * 0.11, 0.02 + sy * 0.11, 0.455), 0.01, 0.003, METAL, verts=6)]
+    gp += g_dial(0.042, 0.01, 0.16, r=0.022) + g_stripes(-0.02, 0.06, -0.03, 0.041, 0.03, n=3)
+    gp += g_grip() + g_guard() + g_screws([(0.035, -0.03), (-0.04, 0.19)], 0.041)
     out.append(join('HVY_grapple', gp))
-    # mine dispenser: a gauntlet magazine holding three discs
-    mn = [box((0.1, 0.12, 0.3), (0, 0, 0.08), GUNM, bevel=0.02), grip()]
+
+    # ---- mine layer: three live mines in a cage on top, a chute in front, keypad, aerial for the trigger
+    mn = [box((0.1, 0.12, 0.3), (0, 0, 0.08), GUNM, bevel=0.02),
+          box((0.112, 0.07, 0.1), (0, 0.035, 0.27), STEEL_D, bevel=0.01), box((0.08, 0.036, 0.012), (0, 0.035, 0.322), D_DARK),              # chute
+          box((0.08, 0.08, 0.1), (0, -0.01, -0.11), GUNM, bevel=0.015), box((0.086, 0.09, 0.022), (0, -0.01, -0.165), RUBBER, bevel=0.006),
+          limb((0.04, 0.06, -0.05), (0.05, 0.2, -0.12), 0.006, 0.004, D_STEEL, verts=5), ball(0.011, (0.05, 0.2, -0.12), LED_A, seg=6, rings=4),   # aerial
+          box((0.06, 0.008, 0.07), (-0.01, 0.064, -0.02), STEEL_D), box((0.006, 0.012, 0.09), (0.052, 0.03, 0.0), AMMO),
+          box((0.012, 0.04, 0.012), (-0.056, 0.03, 0.2), D_RED, r=rot3(-0.5, 0, 0))]                                                              # arming lever
     for i in range(3):
-        mn += [cyl(0.07, 0.035, (0, 0.1 + i * 0.04, 0.1), STEEL_D, verts=12), cyl(0.02, 0.012, (0, 0.12 + i * 0.04, 0.1), LED_A, verts=8)]
-    mn.append(box((0.07, 0.07, 0.08), (0, 0.0, 0.27), HAZ))
+        y = 0.085 + i * 0.042
+        mn += [cyl(0.07, 0.034, (0, y, 0.11), STEEL_D, verts=14), cyl(0.072, 0.01, (0, y, 0.11), HAZ, verts=14), cyl(0.022, 0.014, (0, y + 0.014, 0.11), LED_A, verts=8)]
+    for k in range(4):   # cage rods and the top ring
+        a = k / 4 * math.tau + 0.785
+        mn.append(cyl(0.007, 0.16, (math.cos(a) * 0.08, 0.14, 0.11 + math.sin(a) * 0.08), D_STEEL, verts=5))
+    mn.append(torus(0.08, 0.007, (0, 0.215, 0.11), D_STEEL, maj=14, mn=4))
+    for k in range(6):   # prongs on the top mine
+        a = k / 6 * math.tau
+        mn.append(box((0.01, 0.012, 0.01), (math.cos(a) * 0.05, 0.19, 0.11 + math.sin(a) * 0.05), D_LIGHT))
+    for kx in range(3):
+        for kz in range(2):
+            mn.append(box((0.012, 0.006, 0.012), (-0.03 + kx * 0.02, 0.07, -0.035 + kz * 0.03), D_LIGHT if (kx + kz) % 2 else D_HAZ))
+    mn += g_stripes(0.225, 0.315, 0.035, 0.057, 0.045, n=4) + g_label(0.08, 0.02, 0.051, w=0.08, h=0.02)
+    mn += g_grip() + g_guard() + g_screws([(-0.04, -0.03), (-0.04, 0.2)], 0.051)
     out.append(join('HVY_mines', mn))
     return out
 

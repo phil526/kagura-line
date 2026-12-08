@@ -19,7 +19,7 @@ import { STATS, STAT_IDS, STAT_MAX, stat, xpNeed, type Progress, type StatId } f
 import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.10.0';
+const VERSION = '0.11.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -69,7 +69,7 @@ const menu = new Menu();
 let game: Game;
 type Screen = 'title' | 'play' | 'pause' | 'dead' | 'won' | 'lift' | 'shop';
 let screen: Screen = 'title';
-let liftT = 0;
+let liftT = 0, liftLean = 0;
 
 const events = {
   radio: (l: string[]) => hud.radio(l),
@@ -325,9 +325,13 @@ function frame(now: number) {
     // camera follows the hero closely and shakes. No lead toward the aim (0.3.1): swinging the camera as the aim turned
     // slid the whole screen sideways, so a stream of shots looked bent and off the stick.
     const p = game.p;
-    const target = new THREE.Vector3(p.x, 0, p.z);
+    // 0.11.0: near the lift the camera leans up the deck, so the whole station (gantry, neon sign) is in frame;
+    // more once the deck is clear and the lift is live
+    const lf = game.level.lift;
+    liftLean += ((game.level.boss ? 0 : Math.max(0, Math.min(1, (11 - Math.hypot(p.x - lf.x, p.z - lf.z)) / 6)) * (lf.active ? 2.8 : 1.3)) - liftLean) * Math.min(1, dt * 2.5);
+    const target = new THREE.Vector3(p.x, 0, p.z - liftLean);
     camTarget.lerp(target, Math.min(1, dt * 12));
-    if (screen === 'lift' && liftT > 1.1) camTarget.set(p.x, 0, p.z);
+    if (screen === 'lift' && liftT > 1.1) { liftLean = 0; camTarget.set(p.x, 0, p.z); }
     const sh = game.shake * game.shake * 0.6;
     // 0.10.0 (death idea 4): when he falls the camera drifts up and away and the feed breaks into static;
     // (idea 7) when he wakes on the lift pad it starts in close and pulls back out

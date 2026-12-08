@@ -1,5 +1,6 @@
 // Turns a Level into meshes: painted floors, walls, cover, props, doors, lamps and the lift.
 import * as THREE from 'three';
+import { LiftStation } from './liftfx';
 import { C, CELL, type Level, type Prop } from '../world';
 import { aoEdge, aoRect, blob as blobTex, glow, swatch } from './textures';
 import { buildPart, has, mergeParts } from './models';
@@ -66,8 +67,8 @@ export class LevelView {
   group = new THREE.Group();
   doors: DoorView[] = [];
   props: PropView[] = [];
-  liftRing!: THREE.Mesh;
-  liftGlow!: THREE.Mesh;
+  station?: LiftStation;
+  arrival?: LiftStation;
   lampSprites: THREE.Mesh[] = [];
   glowParts: THREE.Mesh[] = [];
   decor!: Decor;
@@ -236,19 +237,10 @@ export class LevelView {
       }
 
     }
-    // ---- lift pad
-    if (!lv.boss) {
-      const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.85, 48), new THREE.MeshBasicMaterial({ color: 0x40ffd0, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
-      ring.rotation.x = -Math.PI / 2; ring.position.set(lv.lift.x, 0.05, lv.lift.z); this.group.add(ring); this.liftRing = ring;
-      const pad = has('KLX_liftPad') ? buildPart('KLX_liftPad', { ink: 0.03 }) : null;
-      if (pad) { pad.position.set(lv.lift.x, 0, lv.lift.z); grimeProps(pad, swatch(z, 9, false), 'grime'); this.group.add(pad); }
-      else {
-        const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.6, 0.12, 32), this.m(new THREE.MeshLambertMaterial({ map: swatch(z, 9) })));
-        plate.position.set(lv.lift.x, 0.06, lv.lift.z); this.group.add(plate);
-      }
-      this.liftGlow = pool(lv.lift.x, lv.lift.z, new THREE.Color(0.25, 1, 0.8), 5, 0.0);
-      this.liftGlow.position.y = 0.14;
-    }
+    // ---- 0.11.0: the lift station at the end of the deck, and the plain pad he arrives on (render/liftfx.ts)
+    const dress = (st: LiftStation) => { for (const p of st.parts) grimeProps(p, swatch(z, 9, false), 'grime'); };
+    this.arrival = new LiftStation(this.group, lv.start.x, lv.start.z, { arrival: true, own: m => this.m(m) }); dress(this.arrival);
+    if (!lv.boss) { this.station = new LiftStation(this.group, lv.lift.x, lv.lift.z, { nextDeck: lv.floorNo + 2, own: m => this.m(m) }); dress(this.station); }
     this.decor = zoneDecor(this.group, lv, tallFaces, this.glowParts, m => this.m(m));
     // ---- 0.5.2 (idea 7): cables and lamp housings hanging close to the camera, soft and out of focus, sliding past
     // with the parallax as he moves (their shadows on him and the floor come from the gobo in the courier's light)
@@ -353,12 +345,8 @@ export class LevelView {
       v.obj.position.y = -this.lv.zone.wallH * d.t * 0.98;
       (v.light.material as THREE.MeshBasicMaterial).color.setHex(d.open ? 0x40ff90 : 0xff3050);
     });
-    if (this.liftRing) {
-      const on = this.lv.lift.active;
-      (this.liftRing.material as THREE.MeshBasicMaterial).opacity = on ? 0.55 + Math.sin(t * 5) * 0.3 : 0.18;
-      this.liftRing.scale.setScalar(on ? 1 + (t * 0.6 % 1) * 0.15 : 1);
-      (this.liftGlow.material as THREE.MeshBasicMaterial).opacity = on ? 0.5 + Math.sin(t * 5) * 0.2 : 0;
-    }
+    this.arrival?.update(dt, t, false, alarm);
+    this.station?.update(dt, t, this.lv.lift.active, alarm);
   }
 
   removeProp(p: Prop) {

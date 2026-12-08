@@ -129,7 +129,10 @@ export function zoneDecor(group: THREE.Group, lv: Level, tallFaces: { cx: number
   const beaconRooms = new Set<number>();
   for (const f of tallFaces) {
     const room = lv.rooms.find(r => f.cx >= r.x0 && f.cx < r.x0 + r.w && f.cz === r.z0 - 1);
-    if (room && room.kind !== 'start' && !beaconRooms.has(room.i) && f.cx === room.x0 + Math.floor(room.w / 2) - 2) {
+    // 0.11.0: the lift gantry stands against the far wall of the lift room: keep that stretch of wall clear,
+    // and hang that room's alarm beacon to the left of it
+    const byLift = !!room && room.kind === 'lift' && Math.abs(f.x - lv.lift.x) < 6.2;
+    if (room && room.kind !== 'start' && !beaconRooms.has(room.i) && f.cx === (room.kind === 'lift' ? Math.max(room.x0, room.x0 + Math.floor(room.w / 2) - 4) : room.x0 + Math.floor(room.w / 2) - 2)) {
       beaconRooms.add(room.i);
       const b = addPart('KLW_beacon', f.x, f.z);
       if (b) {
@@ -142,6 +145,7 @@ export function zoneDecor(group: THREE.Group, lv: Level, tallFaces: { cx: number
       }
       continue;
     }
+    if (byLift) continue;
     if ((f.cx * 7 + f.cz * 3) % 3 !== 0) continue;
     const list = DRESS[zk];
     const name = list[Math.floor(R() * list.length)];
