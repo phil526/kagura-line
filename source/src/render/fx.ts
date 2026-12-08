@@ -330,6 +330,31 @@ export class Fx {
     this.list.push({ x: bx, y: by, z: bz, vx: 0, vy: 0, vz: 0, life: 0.2, max: 0.2, size: 1.6, col: new THREE.Color(col), kind: 'glow', rot: 0, grav: 0 });
   }
 
+  /** 0.9.0 (weapons): a straight tracer line that fades (Line Rifle, Grapple cable flash). */
+  streak(ax: number, ay: number, az: number, bx: number, by: number, bz: number, col = 0xfff4d0, life = 0.16) {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(ax, ay, az), new THREE.Vector3(bx, by, bz)]), new THREE.LineBasicMaterial({ color: col, transparent: true, blending: THREE.AdditiveBlending }));
+    this.scene.add(line); this.bolts.push({ line, life });
+    const n = Math.min(24, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8));
+    for (let i = 0; i <= n; i++) { const t = i / n; this.list.push({ x: ax + (bx - ax) * t, y: ay + (by - ay) * t, z: az + (bz - az) * t, vx: 0, vy: 0.2, vz: 0, life: life * 1.6, max: life * 1.6, size: 0.32, col: new THREE.Color(col), kind: 'glow', rot: 0, grav: 0 }); }
+  }
+  /** 0.9.0 (Tether Blade): a bright crescent swept round the hero, fading fast. */
+  slash(x: number, z: number, yaw: number, r: number, arc: number, col = 0xbff4ff) {
+    const geo = new THREE.RingGeometry(r * 0.55, r, 28, 1, 0, arc); geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    // RingGeometry sweeps from +x; turned so the arc is centred on the yaw
+    m.rotation.y = yaw - Math.PI / 2 - arc / 2; m.position.set(x, 1.0, z); this.scene.add(m);
+    this.slashes.push({ m, life: 0.16 });
+    for (let i = 0; i < 10; i++) { const a = yaw + (Math.random() - 0.5) * arc, rr = r * (0.6 + Math.random() * 0.4); this.list.push({ x: x + Math.sin(a) * rr, y: 1, z: z + Math.cos(a) * rr, vx: Math.sin(a) * 3, vy: 0.5, vz: Math.cos(a) * 3, life: 0.2, max: 0.2, size: 0.14, col: new THREE.Color(col), kind: 'spark', rot: 0, grav: 4 }); }
+  }
+  private slashes: { m: THREE.Mesh; life: number }[] = [];
+  /** 0.9.0 (Plasma Cutter): one frame of the cutting flame, blue-white at the nozzle going orange at the tips. */
+  jet(x: number, y: number, z: number, yaw: number, len: number, half: number) {
+    if (this.list.length > 1500) return;
+    for (let i = 0; i < 4; i++) {
+      const a = yaw + (Math.random() - 0.5) * half * 1.6, sp = len * (2.6 + Math.random() * 1.4), life = 0.22 + Math.random() * 0.1;
+      this.list.push({ x, y, z, vx: Math.sin(a) * sp, vy: (Math.random() - 0.3) * 0.6, vz: Math.cos(a) * sp, life, max: life, size: 0.28 + Math.random() * 0.3, col: new THREE.Color(Math.random() < 0.55 ? 0x9fe8ff : Math.random() < 0.5 ? 0xffffff : 0xffa850), kind: 'glow', rot: 0, grav: -1 });
+    }
+  }
   /** Draw this frame's rounds and particles. */
   draw(dt: number, cam: THREE.Camera, foeRounds: { x: number; z: number; vx: number; vz: number; r: number; col: number }[], myRounds: { x: number; z: number; vx: number; vz: number; col: number; big: boolean; y?: number }[], spawns: { x: number; z: number; k: number; col: number }[]) {
     this.camQ.copy(cam.quaternion);
@@ -405,6 +430,7 @@ export class Fx {
       (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, b.life / 0.18);
       if (b.life <= 0) { this.scene.remove(b.line); b.line.geometry.dispose(); (b.line.material as THREE.Material).dispose(); this.bolts.splice(i, 1); }
     }
+    for (let i = this.slashes.length - 1; i >= 0; i--) { const q = this.slashes[i]; q.life -= dt; (q.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, q.life / 0.16) * 0.85; q.m.scale.setScalar(1 + (0.16 - q.life) * 0.8); if (q.life <= 0) { this.scene.remove(q.m); q.m.geometry.dispose(); (q.m.material as THREE.Material).dispose(); this.slashes.splice(i, 1); } }
     this.cel.update(dt); this.ova.update(dt);
     this.flashK = Math.max(0, this.flashK - dt * 18); this.flashLight.intensity = this.flashK * 14;
     this.boomK = Math.max(0, this.boomK - dt * 3); this.boomLight.intensity = this.boomK * 30;
@@ -417,5 +443,6 @@ export class Fx {
     this.chunks.length = 0;
     for (const b of this.bolts) this.scene.remove(b.line);
     this.bolts.length = 0;
+    for (const q of this.slashes) this.scene.remove(q.m); this.slashes.length = 0;
   }
 }

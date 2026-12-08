@@ -4,7 +4,7 @@ import { XBOX } from './platform';
 
 /** ax/az: aim. aimMode 's' = a screen direction (x right, y down) from a stick or the arrow keys, 'w' = a world direction,
  *  'p' = a point on screen (px, py) such as the mouse cursor: the game turns these into a world aim through the camera. */
-export interface PlayerInput { mx: number; mz: number; ax: number; az: number; fire: boolean; roll: boolean; pulse: boolean; surge: boolean; aimed: boolean; aimMode: 's' | 'w' | 'p'; px: number; py: number }
+export interface PlayerInput { mx: number; mz: number; ax: number; az: number; fire: boolean; roll: boolean; pulse: boolean; surge: boolean; swap: boolean; aimed: boolean; aimMode: 's' | 'w' | 'p'; px: number; py: number }
 export interface MenuInput { dx: number; dy: number; confirm: boolean; back: boolean; pause: boolean }
 
 const DEAD = 0.22;
@@ -14,7 +14,7 @@ const stick = (x: number, y: number): [number, number] => {
   const k = Math.min(1, (l - DEAD) / (0.92 - DEAD)) / l;
   return [x * k, y * k];
 };
-const blank = (): PlayerInput => ({ mx: 0, mz: 0, ax: 0, az: 0, fire: false, roll: false, pulse: false, surge: false, aimed: false, aimMode: 's', px: 0, py: 0 });
+const blank = (): PlayerInput => ({ mx: 0, mz: 0, ax: 0, az: 0, fire: false, roll: false, pulse: false, surge: false, swap: false, aimed: false, aimMode: 's', px: 0, py: 0 });
 
 interface TouchStick { id: number; ox: number; oy: number; x: number; y: number; el: HTMLElement; knob: HTMLElement }
 
@@ -28,7 +28,9 @@ export class Input {
   private padPrev: Record<number, { x: number; y: number; a: boolean; b: boolean; start: boolean; t: number }> = {};
   private moveStick: TouchStick | null = null;
   private aimStick: TouchStick | null = null;
-  private tBtn = { roll: false, pulse: false, surge: false };
+  private tBtn = { roll: false, pulse: false, surge: false, swap: false };
+  /** 0.9.0: the touch SWAP pad (shown only when a heavy weapon is owned). */
+  swapBtn: HTMLElement | null = null;
   touchUsed = false;
   touchDevice = false;
   padUsed = XBOX;
@@ -118,10 +120,11 @@ export class Input {
     if (this.touchDevice) layer.classList.add('used');
     const btns: Record<string, HTMLElement> = {};
     // glass hex pads with the painted icon and a cooldown ring (0.4.0; Philip wanted this game off the usual arcade buttons)
-    for (const [k, label] of [['roll', 'ROLL'], ['pulse', 'PULSE'], ['surge', 'SURGE']] as const) {
+    for (const [k, label] of [['roll', 'ROLL'], ['pulse', 'PULSE'], ['surge', 'SURGE'], ['swap', 'SWAP']] as const) {
       const b = document.createElement('div'); b.className = `tbtn tb-${k}`; b.dataset.k = k;
       b.innerHTML = `<i class="hx"></i><img src="${icon(k)}" alt=""><i class="cd"></i><i class="ring"></i><span>${label}</span>`; layer.appendChild(b); btns[k] = b;
     }
+    this.swapBtn = btns.swap;
     const R = 56;
     const place = (s: TouchStick) => {
       if (s.el === dp) { const [x, y] = this.dpadDir(s); showArms(x, y); return; }
@@ -195,8 +198,9 @@ export class Input {
     inp.fire = aiming || btn(7);
     inp.roll = btn(0) || btn(6);
     inp.pulse = btn(4) || btn(2);
-    inp.surge = btn(5) || btn(3) || btn(1);
-    if (aiming || inp.fire || inp.roll || inp.pulse || inp.surge || Math.hypot(lx, ly) > 0.3) { this.padUsed = true; this.mouseActive = false; }
+    inp.surge = btn(5) || btn(1);
+    inp.swap = btn(3);
+    if (aiming || inp.fire || inp.roll || inp.pulse || inp.surge || inp.swap || Math.hypot(lx, ly) > 0.3) { this.padUsed = true; this.mouseActive = false; }
     return inp;
   }
   private pollPadMenu() {
@@ -235,6 +239,7 @@ export class Input {
     inp.roll = has('Space') || has('ShiftLeft') || has('ShiftRight');
     inp.pulse = has('KeyQ') || this.rightDown;
     inp.surge = has('KeyE') || has('KeyF');
+    inp.swap = has('KeyR') || has('Tab');
     const ax = (has('ArrowRight') ? 1 : 0) - (has('ArrowLeft') ? 1 : 0);
     const az = (has('ArrowDown') ? 1 : 0) - (has('ArrowUp') ? 1 : 0);
     if (ax || az) { const l = Math.hypot(ax, az); inp.ax = ax / l; inp.az = az / l; inp.fire = true; inp.aimed = true; this.mouseActive = false; return inp; }
@@ -260,7 +265,7 @@ export class Input {
       if (this.lastTouchAim) { inp.ax = this.lastTouchAim[0]; inp.az = this.lastTouchAim[1]; inp.aimed = true; }
     }
     inp.fire = !!a;
-    inp.roll = this.tBtn.roll; inp.pulse = this.tBtn.pulse; inp.surge = this.tBtn.surge;
+    inp.roll = this.tBtn.roll; inp.pulse = this.tBtn.pulse; inp.surge = this.tBtn.surge; inp.swap = this.tBtn.swap;
     return inp;
   }
   private merge(a: PlayerInput, b: PlayerInput): PlayerInput {
@@ -268,7 +273,7 @@ export class Input {
     if (Math.hypot(a.mx, a.mz) >= Math.hypot(b.mx, b.mz)) { out.mx = a.mx; out.mz = a.mz; } else { out.mx = b.mx; out.mz = b.mz; }
     const pick = b.aimed && !a.aimed ? b : a.aimed && !b.aimed ? a : b.fire && !a.fire ? b : a;
     out.ax = pick.ax; out.az = pick.az; out.aimMode = pick.aimMode; out.px = pick.px; out.py = pick.py; out.aimed = a.aimed || b.aimed;
-    out.fire = a.fire || b.fire; out.roll = a.roll || b.roll; out.pulse = a.pulse || b.pulse; out.surge = a.surge || b.surge;
+    out.fire = a.fire || b.fire; out.roll = a.roll || b.roll; out.pulse = a.pulse || b.pulse; out.surge = a.surge || b.surge; out.swap = a.swap || b.swap;
     return out;
   }
   poll(): PlayerInput {

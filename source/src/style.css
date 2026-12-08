@@ -197,3 +197,31 @@ body.slip #game { filter: saturate(.55) hue-rotate(18deg) contrast(1.08); }
 .callout { position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap; font: italic 800 15px/1 var(--sans); letter-spacing: 2px; text-shadow: 2px 2px 0 #000, 0 0 10px rgba(0,0,0,.6); opacity: 0; will-change: transform, opacity; z-index: 3; }
 /* 0.7.0 ink-splash frames (finishers, Overdrive, perfect dodges): under the HUD, over the game */
 #inkfx { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; opacity: 0; }
+/* 0.9.0: heavy weapon swap pad (only once a heavy weapon is owned), credits, heavy panel, ARMOURY */
+.tb-swap { --rc: #ffc848; right: calc(max(18px, env(safe-area-inset-right)) + 112px); bottom: calc(max(26px, env(safe-area-inset-bottom)) + 140px); width: 64px; height: 56px; }
+#touch.used .tb-swap:not(.has) { display: none; }
+.tb-swap.on .hx { background: rgba(255,210,110,.95); }
+@media (max-height: 500px) { .tb-swap { width: 56px; height: 48px; right: calc(max(18px, env(safe-area-inset-right)) + 92px); bottom: calc(max(22px, env(safe-area-inset-bottom)) + 112px); } }
+#cred { font: 12px var(--mono); color: var(--gold); letter-spacing: 2px; margin-top: 2px; } #cred.pop { animation: credpop .35s ease-out; }
+@keyframes credpop { 0% { transform: scale(1.25); color: #fff; } 100% { transform: scale(1); } }
+#hrow { position: relative; display: flex; gap: 8px; align-items: center; padding: 3px 4px; margin: -2px -3px 6px; border: 1px solid transparent; opacity: .62; }
+#hrow.in { opacity: 1; border-color: var(--c, var(--gold)); background: rgba(255,200,90,.1); box-shadow: 0 0 10px rgba(255,200,90,.25); }
+#hrow.empty { opacity: .35; }
+#hicon { width: 34px; height: 34px; border: 1px solid var(--line); object-fit: cover; }
+#hname { display: block; font: 9px var(--mono); letter-spacing: 2px; color: var(--c, var(--gold)); }
+#hammo { display: block; font: 700 17px/1 var(--mono); color: #fff; }
+#hrow kbd { position: absolute; right: 2px; top: 2px; padding: 0 3px; font: 9px var(--mono); color: #0a1416; background: rgba(200,240,230,.9); }
+#hrow kbd::after { content: attr(data-kb); } body.dev-pad #hrow kbd::after { content: attr(data-pad); } body.dev-touch #hrow kbd { display: none; }
+#menu.shop { z-index: 22; background: rgba(3,8,10,.82); }
+#menu.shop .mlist { min-width: min(560px, 92vw); gap: 4px; }
+#menu.shop .mitem { align-items: center; padding: 6px 18px; font-size: clamp(13px, 1.7vw, 17px); }
+#menu.shop .mitem img { width: 34px; height: 34px; margin-right: -10px; border: 1px solid var(--line); object-fit: cover; }
+#menu.shop .mitem span { flex: 1; }
+#menu.shop .mitem.dim { color: rgba(200,220,215,.5); }
+#menu.shop .mitem.dim em { color: rgba(255,208,96,.45); }
+.mdesc { min-height: 2.8em; max-width: min(560px, 92vw); margin-top: 12px; text-align: center; font: 13px/1.5 var(--mono); color: #cfeee6; letter-spacing: .08em; text-shadow: 0 0 4px #000; }
+.mdesc b { color: var(--gold); font-weight: normal; }
+@media (max-height: 500px) { #menu.shop .mitem { padding: 3px 14px; } #menu.shop .mitem img { width: 24px; height: 24px; } #menu.shop .mtitle { font-size: 24px; } #menu.shop .msub { margin-bottom: 6px; } .mdesc { margin-top: 6px; } }
+#menu.shop .mlist { max-height: 60vh; overflow-y: auto; scrollbar-width: thin; }
+#cred img { width: 16px; height: 16px; vertical-align: -3px; margin-right: 5px; border-radius: 3px; }
+.crimg { width: 22px; height: 22px; vertical-align: -5px; margin-right: 6px; border-radius: 3px; }

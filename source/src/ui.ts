@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { POWERS } from './powers';
+import { WEAPONS } from './weapons';
 import { icon } from './icons';
 // HUD, radio, banners and menus (DOM over the canvas). Menus work by mouse, touch, keys and pad.
 import heroImg from '../art/ui/hero.jpg';
@@ -65,7 +66,7 @@ export class Hud {
   private lastHp = -1; private hitT = 0; private glitchT = 4; private lastChain = 0; private lastPulseCd = 0; private lastSurge = 0; private lastRollCd = 0;
   private arrows: HTMLElement[] = [];
   private tiles = { pulse: $('t-pulse'), surge: $('t-surge'), roll: $('t-roll') };
-  private slotKey = ''; private wKey = '';
+  private slotKey = ''; private wKey = ''; private hKey = ''; private credShown = -1;
   private v = new THREE.Vector3();
   constructor() {
     ($('portrait') as HTMLImageElement).src = heroImg;
@@ -146,7 +147,20 @@ export class Hud {
     const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
     const wp = $('weapon');
     const buffs = (['drone', 'slip', 'overclock', 'magnet', 'echo'] as const).filter(k => p[k] > 0);
-    const any = !!p.power || buffs.length > 0 || p.shield > 0;
+    // 0.9.0: credits under the score, and the heavy weapon row (ammo, swap key, lit when in hand)
+    const cr = g.load.credits;
+    if (cr !== this.credShown) { if (this.credShown >= 0 && cr > this.credShown) { const c = $('cred'); c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); } this.credShown = cr; $('cred').innerHTML = `<img src="${icon('w-credits')}" alt="">${cr} CR`; }
+    const hid = g.load.heavy, hrow = $('hrow');
+    if (hid) {
+      const d = WEAPONS[hid], am = Math.ceil(g.load.ammo[hid] ?? 0);
+      if (this.hKey !== hid) { this.hKey = hid; ($('hicon') as HTMLImageElement).src = icon('w-' + hid); $('hname').textContent = d.name; hrow.style.setProperty('--c', hex(d.col)); }
+      $('hammo').textContent = `${am}/${d.max}`;
+      hrow.classList.toggle('in', p.useHeavy); hrow.classList.toggle('empty', am <= 0);
+      const sb = document.querySelector('.tb-swap') as HTMLElement | null;
+      if (sb) { sb.classList.add('has'); sb.classList.toggle('on', p.useHeavy); const im = sb.querySelector('img') as HTMLImageElement; const want = icon('w-' + hid); if (im.getAttribute('src') !== want) im.setAttribute('src', want); }
+    } else if (this.hKey !== '-') { this.hKey = '-'; document.querySelector('.tb-swap')?.classList.remove('has'); }
+    hrow.style.display = hid ? '' : 'none';
+    const any = !!p.power || buffs.length > 0 || p.shield > 0 || !!hid;
     wp.classList.toggle('on', any);
     if (p.power) {
       const d = POWERS[p.power];
@@ -242,7 +256,7 @@ export class Hud {
 }
 
 // ------------------------------------------------------------------- menus
-export interface MenuItem { label: string; act: () => void; hint?: string; value?: () => string; left?: () => void; right?: () => void }
+export interface MenuItem { label: string; act: () => void; hint?: string; desc?: string; icon?: string; dim?: boolean; value?: () => string; left?: () => void; right?: () => void }
 
 export class Menu {
   el = $('menu');
@@ -250,14 +264,16 @@ export class Menu {
   private sel = 0;
   private btns: HTMLElement[] = [];
   open = false;
-  show(title: string, sub: string, items: MenuItem[], cls = '') {
-    this.items = items; this.sel = 0; this.open = true;
+  get index() { return this.sel; }
+  show(title: string, sub: string, items: MenuItem[], cls = '', sel = 0) {
+    this.items = items; this.sel = Math.max(0, Math.min(items.length - 1, sel)); this.open = true;
     this.el.className = 'on ' + cls;
-    this.el.innerHTML = `<div class="mtitle">${title}</div>${sub ? `<div class="msub">${sub}</div>` : ''}<div class="mlist"></div>`;
+    this.el.innerHTML = `<div class="mtitle">${title}</div>${sub ? `<div class="msub">${sub}</div>` : ''}<div class="mlist"></div>${items.some(it => it.desc) ? '<div class="mdesc"></div>' : ''}`;
     const list = this.el.querySelector('.mlist')!;
     this.btns = items.map((it, i) => {
       const b = document.createElement('div'); b.className = 'mitem';
-      b.innerHTML = `<span>${it.label}</span>${it.value ? `<em>${it.value()}</em>` : ''}`;
+      b.innerHTML = `${it.icon ? `<img src="${it.icon}" alt="">` : ''}<span>${it.label}</span>${it.value ? `<em>${it.value()}</em>` : ''}`;
+      if (it.dim) b.classList.add('dim');
       b.addEventListener('pointerenter', e => { if ((e as PointerEvent).pointerType === 'mouse' && this.sel !== i) { this.sel = i; this.paint(); audio.play('tick'); } });
       b.addEventListener('click', () => { this.sel = i; this.choose(); });
       list.appendChild(b); return b;
@@ -265,7 +281,11 @@ export class Menu {
     this.paint();
   }
   hide() { this.open = false; this.el.className = ''; this.el.innerHTML = ''; }
-  private paint() { this.btns.forEach((b, i) => { b.classList.toggle('sel', i === this.sel); const it = this.items[i]; if (it.value) b.querySelector('em')!.textContent = it.value(); }); }
+  private paint() {
+    this.btns.forEach((b, i) => { b.classList.toggle('sel', i === this.sel); const it = this.items[i]; if (it.value) b.querySelector('em')!.textContent = it.value(); });
+    const d = this.el.querySelector('.mdesc'); if (d) d.innerHTML = this.items[this.sel]?.desc ?? '';
+    if (this.el.classList.contains('shop')) this.btns[this.sel]?.scrollIntoView({ block: 'nearest' });
+  }
   private choose() { const it = this.items[this.sel]; audio.unlock(); audio.play('chime'); it.act(); if (this.open) this.paint(); }
   input(m: MenuInput, onBack?: () => void) {
     if (!this.open) return;

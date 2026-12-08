@@ -8,24 +8,29 @@ import { TitleScreen } from './titlescreen';
 import { Input } from './input';
 import { Game } from './game';
 import { Hud, Menu, type MenuItem } from './ui';
+import { icon } from './icons';
 import { Post } from './render/post';
 import { setAniso } from './render/textures';
 import { audio, type SongName } from './audio/audio';
 import { ARCADE, XBOX, claimController, goToArcade } from './platform';
 import { TOTAL_FLOORS, zoneOf } from './zones';
 import { loadModels, modelErrors } from './render/models';
+import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.8.4';
+const VERSION = '0.9.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
 // ------------------------------------------------------------------ settings and save
-interface Save { best: number; reached: number; dpad: boolean; quality: 'high' | 'low'; sfx: number; mus: number; bestFloor: number; seenIntro: boolean }
+interface Save extends Loadout { best: number; reached: number; dpad: boolean; quality: 'high' | 'low'; sfx: number; mus: number; bestFloor: number; seenIntro: boolean }
 const SAVE_KEY = 'kaguraline.v1';
-const save: Save = { best: 0, reached: 0, dpad: false, quality: XBOX ? 'low' : 'high', sfx: 8, mus: 6, bestFloor: 0, seenIntro: false };
+const save: Save = { best: 0, reached: 0, dpad: false, quality: XBOX ? 'low' : 'high', sfx: 8, mus: 6, bestFloor: 0, seenIntro: false, credits: 0, owned: [], heavy: '', ammo: {} };
 try { Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch { /* fresh */ }
 if (qs.has('low')) save.quality = 'low';
+// 0.9.0 test flags: ?credits=N, ?heavy=<weapon> (owned, equipped, full)
+if (qs.has('credits')) save.credits = Number(qs.get('credits')) || 0;
+{ const h = qs.get('heavy') as WeaponId | null; if (h && WEAPONS[h]) { if (!save.owned.includes(h)) save.owned.push(h); save.heavy = h; save.ammo[h] = WEAPONS[h].max; } }
 const store = () => { if (qs.has('nosave')) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ } };
 
 // ------------------------------------------------------------------ renderer
@@ -60,7 +65,7 @@ input.setDpad(save.dpad);
 const hud = new Hud();
 const menu = new Menu();
 let game: Game;
-type Screen = 'title' | 'play' | 'pause' | 'dead' | 'won' | 'lift';
+type Screen = 'title' | 'play' | 'pause' | 'dead' | 'won' | 'lift' | 'shop';
 let screen: Screen = 'title';
 let liftT = 0;
 
@@ -75,6 +80,7 @@ function newGame() {
   if (game) { game.fx.clear(); }
   game = new Game(events, save.quality);
   game.cam = camera;
+  game.load = save;
   game.onHurt = () => { post.hurt = 1; input.rumble(0.8, 0.5, 180); };
   input.screenToGround = (x, y) => {
     const v = new THREE.Vector3((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1, 0.5).unproject(camera);
@@ -100,6 +106,7 @@ function startRun(floor: number) {
   menu.hide(); $('title').classList.remove('on'); title.hide(); hud.show(true);
   document.body.classList.add('playing');
   screen = 'play';
+  if (qs.has('heavy')) game.p.useHeavy = true;
   music(zoneSong());
 }
 
@@ -122,7 +129,7 @@ function showTitle() {
   music('title');
   const items: MenuItem[] = [{ label: 'NEW CLIMB', act: () => startRun(0) }];
   if (save.reached > 0) items.push({ label: `CONTINUE · FLOOR ${save.reached + 1}`, act: () => startRun(save.reached) });
-  items.push({ label: 'HOW TO PLAY', act: showHelp }, { label: 'OPTIONS', act: () => menu.show('OPTIONS', '', options(showTitle), 'title') }, { label: 'WATCH INTRO', act: playIntro });
+  items.push({ label: 'ARMOURY', act: () => showShop(showTitle, 'title') }, { label: 'HOW TO PLAY', act: showHelp }, { label: 'OPTIONS', act: () => menu.show('OPTIONS', '', options(showTitle), 'title') }, { label: 'WATCH INTRO', act: playIntro });
   if (ARCADE) items.push({ label: 'BACK TO ARCADE', act: goToArcade });
   menu.show('', save.best ? `BEST ${save.best}` : '', items, 'title');
 }
@@ -152,14 +159,14 @@ function titleInput(m: { confirm: boolean; pause: boolean; back: boolean }) {
 function showHelp() {
   const pad = input.padUsed || XBOX, touch = input.touchDevice;
   const lines = touch
-    ? 'LEFT THUMB moves · RIGHT THUMB aims and fires<br>ROLL dodges through rounds · PULSE stuns and wipes rounds near you<br>SURGE (when full) wipes every round and chains lightning'
-    : pad ? 'LEFT STICK moves · RIGHT STICK aims and fires (or RT)<br>A / LT roll · LB / X pulse · RB / Y surge · START pause'
-      : 'WASD moves · MOUSE aims · CLICK fires (or arrow keys aim + fire)<br>SPACE / SHIFT roll · Q / RIGHT CLICK pulse · E surge · ESC pause';
-  menu.show('HOW TO PLAY', `${lines}<br><br>Each room locks when you walk in. Clear it and the next door opens.<br>The last room on each floor holds the lift. Climb to the top of the tether.`, [{ label: 'BACK', act: showTitle }], 'title help');
+    ? 'LEFT THUMB moves · RIGHT THUMB aims and fires<br>ROLL dodges through rounds · PULSE stuns and wipes rounds near you<br>SURGE (when full) wipes every round and chains lightning · SWAP takes out your heavy weapon'
+    : pad ? 'LEFT STICK moves · RIGHT STICK aims and fires (or RT)<br>A / LT roll · LB / X pulse · RB / B surge · Y swap to your heavy weapon · START pause'
+      : 'WASD moves · MOUSE aims · CLICK fires (or arrow keys aim + fire)<br>SPACE / SHIFT roll · Q / RIGHT CLICK pulse · E surge · R / TAB swap to your heavy weapon · ESC pause';
+  menu.show('HOW TO PLAY', `${lines}<br><br>Each room locks when you walk in. Clear it and the next door opens.<br>The last room on each floor holds the lift. Climb to the top of the tether.<br>Machines drop gold credits. Spend them in the ARMOURY (title menu and between floors) on heavy weapons.`, [{ label: 'BACK', act: showTitle }], 'title help');
 }
 function pause() {
   if (screen !== 'play') return;
-  screen = 'pause'; audio.duck(true);
+  screen = 'pause'; audio.duck(true); store();
   const items: MenuItem[] = [
     { label: 'RESUME', act: resume },
     { label: 'OPTIONS', act: () => menu.show('OPTIONS', '', options(pauseMenu)) },
@@ -172,10 +179,12 @@ function pause() {
 }
 function resume() { menu.hide(); screen = 'play'; audio.duck(false); }
 function showDead() {
+  game.arsenal.clear();
   save.best = Math.max(save.best, game.score); save.bestFloor = Math.max(save.bestFloor, game.floor + 1); store();
   music(null);
   menu.show(DEATH_TITLE, `${DEATH_SUB}<br>FLOOR ${game.floor + 1} · SCORE ${game.score}`, [
     { label: 'RETRY FLOOR', act: () => { startRun(game.floor); audio.play('reprint'); } },
+    { label: 'ARMOURY', act: () => { screen = 'shop'; showShop(() => { screen = 'dead'; showDead(); }, 'dead'); } },
     { label: 'QUIT TO TITLE', act: showTitle },
   ]);
 }
@@ -186,6 +195,48 @@ function showWon() {
   menu.show('THE CASE OPENS', `${ENDING_REVEAL.join('<br><br>')}<br><br>SCORE ${game.score}`, ENDING_CHOICES.map(c => ({
     label: c.label, act: () => menu.show(c.label === ENDING_CHOICES[0].label ? 'THE LINE WAKES' : 'CONTRACT COMPLETE', c.text, [{ label: 'TITLE', act: showTitle }]),
   })));
+}
+
+// ------------------------------------------------------------------ 0.9.0 ARMOURY
+let shopBack: (() => void) | null = null;
+/** The weapons shop. done() leaves it (back to the title, the death screen, or on up the lift). */
+function showShop(done: () => void, from: 'title' | 'lift' | 'dead', sel = 0, note = '') {
+  shopBack = done;
+  const L: Loadout = save, cr = () => `<img class="crimg" src="${icon('w-credits')}" alt=""><b>${L.credits}</b> CREDITS`;
+  const desc = (id: WeaponId) => {
+    const d = WEAPONS[id], own = L.owned.includes(id), am = Math.ceil(L.ammo[id] ?? 0);
+    return `${d.desc}<br>${own ? `${d.unit} <b>${am}/${d.max}</b>${am < d.max ? ` · REFILL <b>${refillPrice(id)} CR</b>` : ' · FULL'}` : `PRICE <b>${d.price} CR</b> · ${d.max} ${d.unit}`}`;
+  };
+  const again = (i: number, n = '') => showShop(done, from, i, n);
+  const items: MenuItem[] = [{ label: from === 'lift' ? 'TAKE THE LIFT' : 'BACK', act: () => { store(); done(); }, desc: from === 'lift' ? 'On to the next floor.' : '' }];
+  const sorted = [...WEAPON_IDS].sort((a, b) => WEAPONS[a].price - WEAPONS[b].price);
+  for (const id of sorted) {
+    const d = WEAPONS[id];
+    const i = items.length;
+    items.push({
+      label: d.name, icon: icon('w-' + id), desc: desc(id),
+      dim: !L.owned.includes(id) && L.credits < d.price,
+      value: () => {
+        if (!L.owned.includes(id)) return `${d.price} CR`;
+        if (L.heavy !== id) return 'EQUIP';
+        return (L.ammo[id] ?? 0) < d.max ? `REFILL ${refillPrice(id)}` : 'EQUIPPED';
+      },
+      act: () => {
+        if (!L.owned.includes(id)) {
+          if (L.credits < d.price) { audio.play('clank', 0.6, 0.6); again(i, `NEED ${d.price - L.credits} MORE CREDITS`); return; }
+          L.credits -= d.price; L.owned.push(id); L.heavy = id; L.ammo[id] = d.max; audio.play('pickup'); audio.play('clear', 0.6);
+          store(); again(i, `${d.name} BOUGHT · ${from === 'title' ? 'R / Y / SWAP TAKES IT OUT' : 'EQUIPPED'}`); return;
+        }
+        if (L.heavy !== id) { L.heavy = id; audio.play('clack', 1, 0.8); store(); again(i, `${d.name} EQUIPPED`); return; }
+        if ((L.ammo[id] ?? 0) >= d.max) { again(i, `${d.unit} ALREADY FULL`); return; }
+        const rp = refillPrice(id);
+        if (L.credits < rp) { audio.play('clank', 0.6, 0.6); again(i, `NEED ${rp - L.credits} MORE CREDITS`); return; }
+        L.credits -= rp; L.ammo[id] = d.max; audio.play('pickup'); store(); again(i, `${d.unit} REFILLED`);
+      },
+    });
+  }
+  if (L.heavy) items.push({ label: 'UNEQUIP (CARBINE ONLY)', act: () => { L.heavy = ''; if (game) game.p.useHeavy = false; store(); again(items.length - 1, 'CARBINE ONLY'); }, desc: 'Carry only the carbine. Your weapons stay in the Armoury.' });
+  menu.show('ARMOURY', `${cr()}${note ? ` · <b>${note}</b>` : ''}`, items, 'shop', sel);
 }
 
 // ------------------------------------------------------------------ Xbox help
@@ -214,6 +265,7 @@ function frame(now: number) {
   xboxHelp();
   if (screen === 'title') { titleInput(m); title.update(dt); return; }
   if (screen === 'pause' || screen === 'dead' || screen === 'won') { menu.input(m, screen === 'pause' ? resume : undefined); }
+  if (screen === 'shop') menu.input(m, shopBack ?? undefined);
   if (screen === 'play' && (m.pause || (m.back && !menu.open))) { pause(); }
   const inp = input.poll();
   if (screen === 'play' || screen === 'lift' || screen === 'dead' || screen === 'won') {
@@ -224,11 +276,17 @@ function frame(now: number) {
     liftT += dt;
     if (liftT > 1.1 && liftT - dt <= 1.1) {
       const next = game.floor + 1;
-      save.reached = Math.max(save.reached, Math.min(next, TOTAL_FLOORS - 1)); store();
-      game.startFloor(next, true);
-      post.grade(game.zone.grade.lift, game.zone.grade.gain, game.zone.grade.sat);
-      music(zoneSong());
-      $('fade').classList.remove('on');
+      save.reached = Math.max(save.reached, Math.min(next, TOTAL_FLOORS - 1));
+      // 0.9.0: the lift stops at the ARMOURY between floors
+      game.arsenal.clear(); store();
+      screen = 'shop'; audio.duck(true);
+      showShop(() => {
+        menu.hide(); audio.duck(false); screen = 'lift'; liftT = 1.1001;
+        game.startFloor(next, true);
+        post.grade(game.zone.grade.lift, game.zone.grade.gain, game.zone.grade.sat);
+        music(zoneSong());
+        $('fade').classList.remove('on');
+      }, 'lift');
     }
     if (liftT > 1.6) screen = 'play';
   }
