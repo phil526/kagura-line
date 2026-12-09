@@ -19,7 +19,7 @@ import { STATS, STAT_IDS, STAT_MAX, stat, xpNeed, type Progress, type StatId } f
 import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.11.0';
+const VERSION = '0.11.1';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
