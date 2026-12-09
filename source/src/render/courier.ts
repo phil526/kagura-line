@@ -54,7 +54,7 @@ function makeExtras(): THREE.Group {
 export const flatFx = { light: { value: new THREE.Vector3(0.35, -1, -0.45).normalize() } };
 
 /** The loaded model, shared by every copy (hero, afterimages, reprint ghost). */
-export let courierSource: { scene: THREE.Object3D; texture: THREE.Texture | null } | null = null;
+export let courierSource: { scene: THREE.Object3D; texture: THREE.Texture | null; glow?: THREE.Texture | null } | null = null;
 export function setCourierSource(s: typeof courierSource) { courierSource = s; }
 
 function inkHull(mat: THREE.MeshBasicMaterial, width: number): THREE.MeshBasicMaterial {

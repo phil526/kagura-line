@@ -11,9 +11,10 @@ import { ramp } from './textures';
 import { setCourierSource } from './courier';
 // 0.5.0: the courier as a rigged 3D model (tools/rider3d/README.md), its colour texture beside it as a JPEG.
 // Optional: the jointed stand-in is used if these are missing or fail to load.
-const courierFiles = import.meta.glob('../../assets/models/kl_courier.{glb,jpg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const courierFiles = import.meta.glob('../../assets/models/kl_courier{.glb,.jpg,_glow.png}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const courierGlb = Object.entries(courierFiles).find(([k]) => k.endsWith('.glb'))?.[1];
 const courierJpg = Object.entries(courierFiles).find(([k]) => k.endsWith('.jpg'))?.[1];
+const courierGlow = Object.entries(courierFiles).find(([k]) => k.endsWith('_glow.png'))?.[1];   // 0.12.0: where his accent strips sit
 
 export interface Piece { geo: THREE.BufferGeometry; mat: string; col: number; emit: number }
 const kit = new Map<string, Piece[]>();
@@ -68,7 +69,9 @@ export async function loadModels() {
         texture = await new THREE.TextureLoader().loadAsync(courierJpg);
         texture.flipY = false; texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
       }
-      setCourierSource({ scene: g.scene, texture });
+      let glow: THREE.Texture | null = null;
+      if (courierGlow) { glow = await new THREE.TextureLoader().loadAsync(courierGlow); glow.flipY = false; glow.colorSpace = THREE.NoColorSpace; }
+      setCourierSource({ scene: g.scene, texture, glow });
     } catch (e) { modelErrors.push('courier: ' + e); }
   }
 }

@@ -19,7 +19,7 @@ import { STATS, STAT_IDS, STAT_MAX, stat, xpNeed, type Progress, type StatId } f
 import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.11.1';
+const VERSION = '0.12.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -373,6 +373,7 @@ function frame(now: number) {
       post.distort(wv, sm);
     }
     heroLight.dir.value.copy(KEY_DIR).transformDirection(camera.matrixWorldInverse);
+    heroLight.env.value.copy(heroLight.envW).transformDirection(camera.matrixWorldInverse);
     game.lowShadow = !renderer.shadowMap.enabled;
     heroLight.goboOff.value.set(Math.sin(now / 1000 * 0.6) * 0.02, Math.cos(now / 1000 * 0.45) * 0.016);
     // a resize clears the canvas, so do it right before drawing, never after (it flashed a black frame)
@@ -415,6 +416,6 @@ async function boot() {
   else if (qs.has('nointro') || (save.seenIntro && !qs.has('intro'))) showPress();
   else playIntro();
   requestAnimationFrame(frame);
-  (window as any).__kl = { get game() { return game; }, startRun, input, save, title, showPress, playIntro, audio };
+  (window as any).__kl = { get game() { return game; }, heroLight, startRun, input, save, title, showPress, playIntro, audio };
 }
 boot().catch(e => { const l = document.getElementById('loading'); if (l) l.textContent = 'Could not start: ' + (e as Error).message; throw e; });

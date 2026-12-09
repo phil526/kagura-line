@@ -291,7 +291,7 @@ export class Game {
     // low health: the jacket sparks and smokes
     if (p.dead === 0 && p.hp < p.maxHp * 0.3 && Math.random() < dt * 6) { this.fx.sparksAt(p.x, 1.4, p.z, 2, 0xffa040, 3); if (Math.random() < 0.4) this.fx.puff(p.x, 1.6, p.z, 0.5); }
     this.updateFlashes(dt);
-    this.stageHero();
+    this.stageHero(dt);
     heroFx.rim.value = this.alarm * 0.25 + 0.32 + (this.hfx.surgeT > 0 ? 1.2 : 0) + (p.hp < p.maxHp * 0.3 ? Math.max(0, Math.sin(this.time * 9)) * 0.6 : 0);
   }
   lampK = 1;
@@ -1660,11 +1660,56 @@ export class Game {
     for (const s of this.flashLights) { s.t = Math.max(0, s.t - dt); const k = s.t / s.life; s.l.intensity = s.i * k * k; if (s.t > 0) this.fx.lit.push({ x: s.l.position.x, z: s.l.position.z, col: s.l.color.getHex(), i: s.i, k: k * k, boom: s.i > 20 }); }
   }
   private _lc = new THREE.Color(); private _lw = new THREE.Color(); private _la = new THREE.Color(1.25, 0.5, 0.45);
+  private _ec = new THREE.Color(); private _ed = new THREE.Vector3(); private _ac = new THREE.Color(); private rollFlash = 0;
+  /**
+   * 0.12.0 (colouring idea 4): the room lights him from the side. Each coloured source near him (the lift station:
+   * teal when live, amber while locked; the amber and teal lamps; the lockdown's turning red beacons; a blast)
+   * adds its colour, and the strongest ones decide which side of him it falls on.
+   */
+  private roomLight(dt: number) {
+    const p = this.p, lv = this.level, c = this._ec.setRGB(0, 0, 0), d = this._ed.set(0, 0, 0);
+    const add = (x: number, z: number, r: number, g: number, b: number, reach: number, k: number) => {
+      const dx = x - p.x, dz = z - p.z, dist = Math.hypot(dx, dz); if (dist > reach) return;
+      const w = (1 - dist / reach) ** 1.5 * k;
+      c.r += r * w; c.g += g * w; c.b += b * w;
+      const n = Math.max(dist, 0.6); d.x += dx / n * w; d.z += dz / n * w;
+    };
+    // lamps: only their colour (what is left once the white is taken out), so plain white lamps add nothing
+    for (const l of [...lv.rooms.flatMap(r => r.lamps), ...lv.corridorLamps]) {
+      const q = this.zone.lamps[l.col], lo = Math.min(q[0], q[1], q[2]), hi = Math.max(q[0], q[1], q[2]);
+      const sat = hi - lo; if (sat < 0.3) continue;
+      add(l.x, l.z, (q[0] - lo * 0.85) , (q[1] - lo * 0.85), (q[2] - lo * 0.85), 8, sat * 0.75 * (l.f ?? 1) * this.lampK);
+    }
+    if (!lv.boss) { if (lv.lift.active) add(lv.lift.x, lv.lift.z, 0.2, 1.0, 0.8, 11, 1.0); else add(lv.lift.x, lv.lift.z, 1.0, 0.46, 0.1, 9, 0.9); }
+    for (const f of this.fx.lit) if (f.boom) add(f.x, f.z, ((f.col >> 16) & 255) / 255, ((f.col >> 8) & 255) / 255, (f.col & 255) / 255, 9, f.k * 1.6);
+    if (this.alarm > 0.02) {   // the lockdown: a red light that turns round him, as the beacons do
+      const a = this.time * 4.2, w = this.alarm * (0.75 + 0.35 * Math.sin(this.time * 7));
+      c.r += 1.0 * w; c.g += 0.14 * w; c.b += 0.1 * w; d.x += Math.cos(a) * w; d.z += Math.sin(a) * w;
+    }
+    const top = Math.max(c.r, c.g, c.b); if (top > 1.0) c.multiplyScalar(1.0 / top);
+    heroLight.envCol.value.lerp(c, Math.min(1, dt * 6));
+    if (d.lengthSq() > 1e-4) { d.normalize(); d.y = 0.28; heroLight.envW.lerp(d, Math.min(1, dt * 7)).normalize(); }
+  }
+  /**
+   * 0.12.0 (colouring idea 5): his strips show his state. Teal and slowly breathing when all is well, amber and
+   * beating when his health is low, gold through a surge, and a white flash as he rolls.
+   */
+  private heroAccent(dt: number) {
+    const p = this.p, a = this._ac, t = this.time;
+    this.rollFlash = p.roll > 0 ? 1 : Math.max(0, this.rollFlash - dt * 4);
+    if (p.dead > 0) a.setRGB(0, 0, 0);
+    else if (this.hfx.surgeT > 0) a.setRGB(1.0, 0.78, 0.22).multiplyScalar(2.4 + 0.5 * Math.sin(t * 22));
+    else if (p.hp < p.maxHp * 0.3) a.setRGB(1.0, 0.48, 0.09).multiplyScalar(1.0 + 1.5 * Math.max(0, Math.sin(t * 9)));
+    else a.setRGB(0.18, 0.95, 0.78).multiplyScalar(1.25 + 0.25 * Math.sin(t * 2.2));
+    const f = this.rollFlash;
+    if (f > 0 && p.dead === 0) { a.r += (3.2 - a.r) * f; a.g += (3.2 - a.g) * f; a.b += (3.2 - a.b) * f; }
+    heroLight.accent.value.lerp(a, Math.min(1, dt * 14));
+  }
   /** Set by the main loop: true when the real shadow map is off (Low picture). */
   lowShadow = false;
   /** Idea 4: the courier's key light takes the colour of the lamps round him (warm under the docks' sodium lamps,
    *  teal in the server stacks), with a cool bounce on his dark side; idea 8: where to clear the line of sight. */
-  private stageHero() {
+  private stageHero(dt: number) {
     const p = this.p, lv = this.level;
     this._lc.setRGB(0, 0, 0); let wsum = 0;
     for (const l of [...lv.rooms.flatMap(r => r.lamps), ...lv.corridorLamps]) {
@@ -1682,6 +1727,8 @@ export class Game {
     heroLight.col.value.lerp(base, 0.12);
     // the bounce is the lamp colour's cool opposite, dim
     heroLight.bounce.value.setRGB(0.06 + 0.05 * (1 - base.r / 1.2), 0.11, 0.16 + 0.06 * (base.r / 1.2));
+    this.roomLight(dt);
+    this.heroAccent(dt);
     fadeFx.hero.value.set(p.x, 1.0, p.z);
     // Low quality: the flat silhouette shadow; wet decks: the mirror image
     const low = this.lowShadow;

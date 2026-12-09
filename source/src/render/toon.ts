@@ -87,7 +87,15 @@ export const heroLight = {
   // 0.5.2: a cool bounce on his dark side (idea 4), a stepped sheen (idea 5), moving shadows of the hanging lamps and
   // cables over him (idea 7: a gobo pattern in world space, the same one the floor pool under him uses)
   bounce: { value: new THREE.Color(0.1, 0.16, 0.22) }, sheen: { value: 0.32 }, dissolve: { value: 0 }, gobo: { value: null as THREE.Texture | null }, goboOff: { value: new THREE.Vector2() },
+  // 0.12.0 (colouring idea 4): the room's coloured light on one side of him, a hard-edged band like a cel's second
+  // light: teal by a live lift, amber by a locked one and by the signs, a sweeping red in a lockdown.
+  // `envW` is where it comes from in the world (the game sets it); the main loop turns it to view space in `env`.
+  env: { value: new THREE.Vector3(1, 0, 0) }, envW: new THREE.Vector3(1, 0.2, 0), envCol: { value: new THREE.Color(0, 0, 0) },
+  // 0.12.0 (colouring idea 5): thin glowing strips (goggles, shoulders, pack) that show his state
+  glow: { value: null as THREE.Texture | null }, accent: { value: new THREE.Color(0.2, 0.9, 0.75) },
 };
+let blackT: THREE.Texture | null = null;
+function blackTex(): THREE.Texture { if (!blackT) { blackT = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat); blackT.needsUpdate = true; } return blackT; }
 let keyRampTex: THREE.Texture | null = null;
 function keyRamp(): THREE.Texture {
   if (keyRampTex) return keyRampTex;
@@ -107,10 +115,10 @@ function courierShade(m: THREE.MeshToonMaterial): THREE.MeshToonMaterial {
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     prev.call(m, sh, r);
-    Object.assign(sh.uniforms, { uKeyDir: heroLight.dir, uKeyCol: heroLight.col, uAmbK: heroLight.amb, uKeyRamp: { value: keyRamp() }, uBounce: heroLight.bounce, uSheen: heroLight.sheen, uGobo: heroLight.gobo, uGoboOff: heroLight.goboOff, uDiss: heroLight.dissolve });
+    Object.assign(sh.uniforms, { uKeyDir: heroLight.dir, uKeyCol: heroLight.col, uAmbK: heroLight.amb, uKeyRamp: { value: keyRamp() }, uBounce: heroLight.bounce, uSheen: heroLight.sheen, uGobo: heroLight.gobo, uGoboOff: heroLight.goboOff, uDiss: heroLight.dissolve, uEnvDir: heroLight.env, uEnvCol: heroLight.envCol, uGlowMap: heroLight.glow, uAccent: heroLight.accent });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vKW;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvKW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uKeyDir, uKeyCol, uBounce; uniform float uAmbK, uSheen, uDiss; uniform sampler2D uKeyRamp, uGobo; uniform vec2 uGoboOff; varying vec3 vKW;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uKeyDir, uKeyCol, uBounce; uniform float uAmbK, uSheen, uDiss; uniform sampler2D uKeyRamp, uGobo, uGlowMap; uniform vec2 uGoboOff; uniform vec3 uEnvDir, uEnvCol, uAccent; varying vec3 vKW;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       {
         // 0.7.0 (VFX idea 10): on death he comes apart in small blocks, a lit edge running ahead of the gaps
@@ -127,10 +135,18 @@ function courierShade(m: THREE.MeshToonMaterial): THREE.MeshToonMaterial {
         float sp = smoothstep(0.86, 0.9, dot(normal, hv)) * gobo;
         float shiny = 0.35 + 0.65 * smoothstep(0.25, 0.6, dot(diffuseColor.rgb, vec3(0.333)));
         reflectedLight.directDiffuse += uKeyCol * sp * shiny * uSheen;   // toon has no specular term: add it as light
+        // 0.12.0: the room's colour as a hard-edged side light, strongest on the side that faces it, plus a thin
+        // edge of the same colour where he turns away from the camera
+        float el = smoothstep(0.18, 0.30, dot(normal, uEnvDir));
+        float eedge = smoothstep(0.55, 0.8, 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0)) * smoothstep(-0.2, 0.25, dot(normal, uEnvDir));
+        reflectedLight.directDiffuse += (diffuseColor.rgb * 0.9 + 0.1) * uEnvCol * (el * 0.85 + eedge * 0.9);
+        #ifdef USE_MAP
+        totalEmissiveRadiance += uAccent * texture2D(uGlowMap, vMapUv).r;   // 0.12.0: the state strips
+        #endif
         if (uDiss > 0.0 && dh < uDiss + 0.07) reflectedLight.directDiffuse += vec3(0.5, 0.9, 1.0) * 3.0;
       }`);
   };
-  m.customProgramCacheKey = () => 'courier-key3';
+  m.customProgramCacheKey = () => 'courier-key4';
   return m;
 }
 
@@ -175,6 +191,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
   // 0.5.0: the rigged 3D courier wears the stand-in's pose; the stand-in hides, all but its carbine
   const src = courierSource;
   if (src) {
+    heroLight.glow.value = src.glow ?? blackTex();
     const look = (map: THREE.Texture | null) => ghost ?? courierShade(rimify(new THREE.MeshToonMaterial({ map, color: 0xffffff, gradientMap: ramp() }), rim, heroFx.rim));
     const model = new CourierModel(src.scene, look, src.texture, ghost ? 0 : 0.021, COURIER_FACING);   // 0.8.3: thicker ink (was 0.012)
     if (model.ok) {
