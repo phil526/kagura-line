@@ -75,6 +75,20 @@ function makeSfx2(): Record<string, Buf> {
     // 10: music stings (sit on the music bus)
     waveSting: done(mix([amp(osc(1.1, 220, 'saw'), pluck(0.004, 0.4)), 0.4], [amp(osc(1.1, 277.2, 'saw'), pluck(0.004, 0.4)), 0.35], [amp(osc(1.1, 329.6, 'sq'), pluck(0.004, 0.35)), 0.2], [amp(osc(1.1, 440, 'saw'), (t: number) => (t > 0.12 ? Math.exp(-(t - 0.12) / 0.45) : 0)), 0.35], [amp(filt(noise(0.4, r), 'hp', 6000), decay(0.06)), 0.2]), 0.8),
     arrive: done(drive(mix([amp(osc(2.6, 55, 'saw'), pluck(0.01, 1.4)), 0.7], [amp(osc(2.6, 58.3, 'saw'), pluck(0.01, 1.4)), 0.6], [amp(osc(2.6, 82.4, 'sq'), pluck(0.3, 1.2)), 0.3], [amp(osc(2.6, slide(120, 40, 0.2)), pluck(0.002, 0.5)), 1], [amp(filt(noise(2.6, r), 'bp', slide(400, 3000, 1.5), 1.2), pluck(0.6, 0.8)), 0.25]), 1.5), 0.9),
+    // 0.13.0: the lift's transporter (our own sound: a glassy chord that climbs with a fast flutter, fine sparkles, a
+    // low hum under it and a breath of air at the end; coming back it falls and lands on a soft thump and a bell)
+    beamOut: done(mix(
+      ...[392, 587.3, 880, 1318.5].map((f, i): [Buf, number] => [amp(osc(2.0, (t: number) => f * (1 + 0.006 * i) * (1 + 0.55 * (t / 2) ** 2.2), i ? 'sin' : 'tri'), (t: number) => hump(2.0, 0.6)(t) * (0.62 + 0.38 * Math.sin(t * 6.283 * (10 + i * 2.7) + i))), 0.34 - i * 0.05]),
+      [grains(2.0, 90, r, { from: 0.2, f0: 3200, f1: 9500, tau0: 0.004, tau1: 0.02, fall: 0.4 }), 0.3],
+      [amp(filt(osc(2.0, (t: number) => 55 + 30 * t, 'saw'), 'lp', 420), hump(2.0, 0.7)), 0.3],
+      [amp(filt(noise(2.0, r, 'pink'), 'bp', (t: number) => 1400 + 4200 * (t / 2) ** 2, 2.2), (t: number) => hump(2.0, 1.3)(t) * 0.8 + hump(0.5, 1)(t - 1.5) * 0.9), 0.34]), 0.8),
+    beamIn: done(mix(
+      ...[392, 587.3, 880, 1318.5].map((f, i): [Buf, number] => [amp(osc(1.5, (t: number) => f * (1 + 0.006 * i) * (1.5 - 0.5 * Math.min(1, t / 1.1) ** 0.6), i ? 'sin' : 'tri'), (t: number) => hump(1.5, 0.6)(t) * (0.62 + 0.38 * Math.sin(t * 6.283 * (10 + i * 2.7) + i))), 0.34 - i * 0.05]),
+      [grains(1.3, 70, r, { from: 0.02, f0: 3200, f1: 9500, tau0: 0.004, tau1: 0.02, fall: 1.6 }), 0.3],
+      [amp(filt(osc(1.5, (t: number) => 85 - 22 * t, 'saw'), 'lp', 420), hump(1.5, 0.7)), 0.3],
+      [amp(filt(noise(1.2, r, 'pink'), 'bp', (t: number) => 5200 - 3600 * (t / 1.2), 2.2), hump(1.2, 1.3)), 0.3],
+      [amp(osc(0.5, slide(110, 46, 0.07)), pluck(0.004, 0.14)), 0.75, 1.2],
+      [amp(osc(0.7, 1568, 'tri'), pluck(0.002, 0.22)), 0.22, 1.22], [amp(osc(0.7, 2349, 'sin'), pluck(0.002, 0.3)), 0.14, 1.26]), 0.8),
   };
 }
 
@@ -94,10 +108,10 @@ const VOL: Record<string, number> = { shot: 0.22, shotBig: 0.3, foeShot: 0.22, f
   // 0.8.0
   clack: 0.16, hiss: 0.35, cool: 0.4, whoosh: 0.45, thud: 0.75, hitMetal: 0.22, hitStone: 0.25, hitGlass: 0.3, hitWood: 0.28,
   servo: 0.14, hydra: 0.3, rotor: 0.16, debris: 0.4, rumble: 0.55, ear: 0.09, stepWet: 0.14, stepMetal: 0.12, heart: 0.55, breath: 0.22,
-  waveSting: 0.5, arrive: 0.75 };
+  waveSting: 0.5, arrive: 0.75, beamOut: 0.55, beamIn: 0.55 };
 /** 1: how much of each sound goes into the zone's room (echo on the docks, tiles in transit, dead air in the stacks). */
 const VERB: Record<string, number> = { shot: 0.45, shotBig: 0.55, rail: 0.6, boom: 0.7, rumble: 0.5, foeShot: 0.3, foeRing: 0.35, slam: 0.6, thud: 0.4, door: 0.5, alarm: 0.5, pulse: 0.5, surge: 0.5,
-  hitMetal: 0.3, hitStone: 0.25, hitGlass: 0.3, hitWood: 0.25, clank: 0.3, stomp: 0.4, hydra: 0.3, tick: 0, chime: 0, waveSting: 0, arrive: 0, ear: 0, heart: 0, breath: 0 };
+  hitMetal: 0.3, hitStone: 0.25, hitGlass: 0.3, hitWood: 0.25, clank: 0.3, stomp: 0.4, hydra: 0.3, tick: 0, chime: 0, waveSting: 0, arrive: 0, beamOut: 0.3, beamIn: 0.3, ear: 0, heart: 0, breath: 0 };
 /** Sounds that are part of the score: they skip the slow-motion pitch drop and the room. */
 const MUSICAL = new Set(['waveSting', 'arrive', 'sting', 'tick', 'chime', 'clear']);
 export interface PlayOpts { lp?: number; verb?: number; delay?: number }

@@ -93,7 +93,44 @@ export const heroLight = {
   env: { value: new THREE.Vector3(1, 0, 0) }, envW: new THREE.Vector3(1, 0.2, 0), envCol: { value: new THREE.Color(0, 0, 0) },
   // 0.12.0 (colouring idea 5): thin glowing strips (goggles, shoulders, pack) that show his state
   glow: { value: null as THREE.Texture | null }, accent: { value: new THREE.Color(0.2, 0.9, 0.75) },
+  // 0.13.0: the lift's transporter. `beam` 0 = all there .. 1 = all gone; `beamT` is the clock its glitter runs on.
+  beam: { value: 0 }, beamT: { value: 0 },
 };
+/**
+ * 0.13.0 (Philip: "sort of a transporter ... they sort of disappear and reappear somewhere else"): lets a material of
+ * the hero (body, carbine, pack) break up into small upright slivers of light. The slivers are cells fixed in the room
+ * that drift upward; each has its own moment to go, twinkles before it does, and a bright edge runs ahead of the gaps.
+ * Keeps whatever the material's shader already did.
+ */
+export function beamify<T extends THREE.Material>(m: T): T {
+  if (m.userData.beam) return m;
+  m.userData.beam = true;
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey.bind(m);
+  m.onBeforeCompile = (sh, r) => {
+    prev.call(m, sh, r);
+    sh.uniforms.uBeam = heroLight.beam; sh.uniforms.uBeamT = heroLight.beamT;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvBW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uBeam, uBeamT; varying vec3 vBW;')
+      .replace('#include <opaque_fragment>', `if (uBeam > 0.0) {
+        vec3 bq = vec3(vBW.x * 24.0, vBW.y * 5.0 - uBeamT * 2.6, vBW.z * 24.0);
+        float bh = fract(sin(dot(floor(bq), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        float bh2 = fract(bh * 91.73);
+        float btw = 0.5 + 0.5 * sin(uBeamT * (9.0 + bh2 * 16.0) + bh * 6.283);
+        float bv = bh * 0.78 + btw * 0.22;          // this sliver's turn to go
+        float bg = uBeam * 1.3 - 0.22;               // everything below this has gone
+        if (bv < bg) discard;
+        float glint = smoothstep(bg + 0.16, bg, bv) * 2.6 + smoothstep(0.0, 0.35, uBeam) * (0.22 + 1.5 * btw * step(0.72, bh2));
+        // he turns to light before he goes: his own colours give way to a pale teal glow, then the slivers leave
+        float wash = smoothstep(0.0, 0.75, uBeam);
+        outgoingLight = mix(outgoingLight, vec3(0.42, 0.98, 0.9) * (0.8 + 0.35 * btw), wash * 0.82) + mix(vec3(0.2, 0.9, 0.8), vec3(0.9, 1.0, 1.0), clamp(glint * 0.3, 0.0, 1.0)) * glint;
+      }
+      #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => key() + '|beam';
+  m.needsUpdate = true;
+  return m;
+}
 let blackT: THREE.Texture | null = null;
 function blackTex(): THREE.Texture { if (!blackT) { blackT = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat); blackT.needsUpdate = true; } return blackT; }
 let keyRampTex: THREE.Texture | null = null;

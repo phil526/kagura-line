@@ -9,8 +9,9 @@ import { flashes } from './render/fx';
 import { fadeFx } from './render/fade';
 import { setHeavy, gunGlow } from './render/toon';
 import { buildPart, has } from './render/models';
-import { angDiff, heroFx, heroLight, makeBoss, makeCrawler, makeGull, makeHauler, makeHero, makePicket, makeTurret, poseBiped, toon, type FoeRig, type Rig } from './render/toon';
+import { angDiff, beamify, heroFx, heroLight, makeBoss, makeCrawler, makeGull, makeHauler, makeHero, makePicket, makeTurret, poseBiped, toon, type FoeRig, type Rig } from './render/toon';
 import { HeroFx } from './render/herofx';
+import { BeamFx } from './render/beamfx';
 import { Warnings, type Warn } from './render/warn';
 import { Ambient } from './render/ambient';
 import { blob, glow as glowTex } from './render/textures';
@@ -54,6 +55,8 @@ interface Pickup { x: number; z: number; kind: PowerKind | 'ammo'; t: number; ob
 interface Spawn { x: number; z: number; type: FoeType; t: number; champion: boolean; mini?: string }
 
 const SWAP_T = 0.3, WAKE_T = 2.9;
+/** 0.13.0: how long the lift's transporter takes to send him (then the screen fades) and to bring him back. */
+const BEAM_OUT = 1.9, BEAM_IN = 1.75, BEAM_COL = 0x3cffd2;
 const MELEE_T = 0.26, COOL_LO = 0.62, COOL_HI = 0.86;
 /** 0.6.0: the heat gauge arc (filled from the bottom, the cool-down band outlined). */
 function makeHeatArc(): THREE.Mesh {
@@ -138,6 +141,12 @@ export class Game {
   amb: THREE.AmbientLight; key: THREE.DirectionalLight;
   flowField: Int16Array | null = null; flowT = 0;
   liftT = 0; leaving = false;
+  /** 0.13.0: the lift's transporter. 'out' = he is taken apart on the lift pad, 'gone' = the pad stands empty while the
+   *  screen fades, 'in' = he is put back together on the next deck's pad. He cannot be moved or hurt meanwhile. */
+  beam: '' | 'out' | 'gone' | 'in' = ''; beamT = 0;
+  /** How far the camera has pushed in on the pad for it (0..1); the main loop reads this. */
+  beamZoom = 0;
+  private beamFx!: BeamFx; private beamAt = { x: 0, z: 0 }; private beamFrom = { x: 0, z: 0 }; private beamCast: THREE.Mesh[] = []; private beamHid = false;
   status = '';
   boss: Foe | null = null;
   hfx: HeroFx; amb2: Ambient;
@@ -191,6 +200,13 @@ export class Game {
       this.scene.add(this.key.target);
       this.hero.root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.ink) m.castShadow = true; });
     }
+    // 0.13.0: the lift's transporter: everything he wears and carries can break up into light
+    this.beamFx = new BeamFx(this.scene, quality === 'low');
+    this.hero.root.traverse(o => {
+      const m = o as THREE.Mesh; if (!m.isMesh || m.userData.ink || !m.visible) return;
+      for (const mm of Array.isArray(m.material) ? m.material : [m.material]) beamify(mm);
+      if (m.castShadow) this.beamCast.push(m);
+    });
   }
 
   private shadow(s: number) {
@@ -239,6 +255,8 @@ export class Game {
     this.hero.gun.visible = true; if (this.floorGun) { this.scene.remove(this.floorGun.o); this.floorGun = null; } this.p.wake = 0;
     // (the lift pad he arrives on, and wakes up on after a fall, is built by the level view: render/liftfx.ts)
     for (const o of this.hiddenInk) o.visible = true; this.hiddenInk = [];
+    this.beam = ''; this.beamZoom = 0; this.setBeam(0); this.beamFx.hide();
+    if (keepHp) this.startBeam('in', this.p.x, this.p.z);   // he came up by the lift: he is put back together on this deck's pad
     this.layCables();
     // turrets placed in the bigger fight rooms (later floors)
     const lines = FLOOR_RADIO[n] ?? [`${z.zone.name}, deck ${z.local + 1}. Clear each room; the doors open when it is quiet.`];
@@ -284,6 +302,7 @@ export class Game {
     const p = this.p;
     let laser = 0; while (laser < 9 && !this.level.blocksShot(p.x + Math.sin(p.shotYaw) * laser, p.z + Math.cos(p.shotYaw) * laser)) laser += 0.5;
     this.hfx.update(dt, this.time, p, Math.hypot(p.vx, p.vz), Math.max(0, laser - 0.8), this.hero.root.visible);
+    if (this.beam) this.hfx.ring.visible = this.hfx.arrow.visible = this.hfx.laser.visible = false;   // no aim marks while the lift has him
     this.amb2.update(dt, this.time, this.cam, p.x, p.z, p.roll > 0 ? 0 : Math.hypot(p.vx, p.vz), p.moveYaw);
     // the key light (and its shadow box) follows the hero
     if (this.flash < 0) this.key.position.set(p.x - 6, 20, p.z + 8);
@@ -341,6 +360,7 @@ export class Game {
     }
     if (p.dead < 0) return;
     if (p.wake > 0) { this.updateWake(dt); return; }
+    if (this.beam) { this.updateBeam(dt); return; }
     p.inv = Math.max(0, p.inv - dt); p.rollCd = Math.max(0, p.rollCd - dt); p.fireCd -= dt; p.pulseCd = Math.max(0, p.pulseCd - dt); p.recoil = Math.max(0, p.recoil - dt * 8); p.hurtT = Math.max(0, p.hurtT - dt);
     if (p.powerT > 0) { p.powerT -= dt; if (p.powerT <= 0) { p.power = ''; p.rail = 0; } }
     p.meleeCd = Math.max(0, p.meleeCd - dt); p.meleeT = Math.max(0, p.meleeT - dt); p.focus = Math.max(0, p.focus - dt); p.cooled = Math.max(0, p.cooled - dt); p.marked = Math.max(0, p.marked - dt);
@@ -477,6 +497,54 @@ export class Game {
     this.placeHero();
     if (Math.random() < dt * 8 && t < 1.2) this.fx.suck(p.x, 0.4, p.z, 1.4, 0x60f0e0, 2);
     if (p.wake <= 0) { this.say('BACK ON THE LINE', '#7fffd0', p.x, p.z, 0.2); }
+  }
+  /** 0.13.0: the lift takes him apart on its pad ('out') or puts him together on the arrival pad ('in'). */
+  startBeam(mode: 'out' | 'in', x: number, z: number) {
+    const p = this.p;
+    this.beam = mode; this.beamT = 0; this.beamAt = { x, z }; this.beamFrom = { x: p.x, z: p.z };
+    p.vx = p.vz = 0; p.roll = 0; p.inv = 9; p.hurtT = 0;
+    if (mode === 'out') { audio.play('beamOut'); this.fx.ring(x, z, 1.9, BEAM_COL, 0.5); this.flashAt(x, z, BEAM_COL, 7); }
+    else { this.beamZoom = 1; this.setBeam(1); }   // its sound and flash wait until the black has lifted
+  }
+  /** How much of him has gone (0 all there .. 1 nothing), and what goes with him: outline, shadows. */
+  private setBeam(b: number) {
+    heroLight.beam.value = b; heroLight.beamT.value = this.time;
+    // the black outline goes first (through the gaps it would show as black) and comes back last
+    if (b > 0.04 && !this.hiddenInk.length) this.hero.root.traverse(o => { if (o.userData.ink && !o.userData.flat && o.visible) { o.visible = false; this.hiddenInk.push(o); } });
+    else if (b <= 0.04 && this.hiddenInk.length) { for (const o of this.hiddenInk) o.visible = true; this.hiddenInk = []; }
+    const solid = b < 0.5;
+    this.beamHid = !solid; this.heroShadow.visible = solid;
+    for (const m of this.beamCast) m.castShadow = solid;
+    this.hero.root.visible = b < 0.999;
+  }
+  private updateBeam(dt: number) {
+    const p = this.p, a = this.beamAt, was = this.beamT; this.beamT += dt; const t = this.beamT;
+    const sm = (x0: number, x1: number, x: number) => { const k = Math.min(1, Math.max(0, (x - x0) / (x1 - x0))); return k * k * (3 - 2 * k); };
+    let b = 1, k = 0, gather = 0, speed = 0;
+    if (this.beam === 'out') {
+      // to 0.4 s he steps to the middle of the pad and the column comes up round him; 0.4 to 1.5 he breaks up into
+      // light; to 1.9 the column closes to a line and goes out. Then the pad stands empty and the screen fades.
+      const e = sm(0, 0.4, t);
+      p.x = this.beamFrom.x + (a.x - this.beamFrom.x) * e; p.z = this.beamFrom.z + (a.z - this.beamFrom.z) * e;
+      speed = e < 1 ? Math.hypot(a.x - this.beamFrom.x, a.z - this.beamFrom.z) * 2.5 : 0;
+      b = sm(0.4, 1.5, t); k = sm(0.05, 0.45, t) * (1 - sm(1.55, BEAM_OUT, t)); gather = sm(1.25, 1.8, t);
+      this.beamZoom = sm(0, 0.9, t);
+      if (Math.random() < dt * 14 && t > 0.4 && t < 1.5) this.fx.sparksAt(a.x + (Math.random() - 0.5) * 0.7, 0.4 + Math.random() * 1.5, a.z + (Math.random() - 0.5) * 0.7, 1, BEAM_COL, 2.5);
+      if (was < 1.5 && t >= 1.5) { this.flashAt(a.x, a.z, 0xc8fff4, 9); this.fx.ring(a.x, a.z, 1.3, 0xc8fff4, 0.3); }
+      if (t >= BEAM_OUT) { this.beam = 'gone'; this.ev.floorDone(); }
+    } else if (this.beam === 'in') {
+      // the black lifts first (0.4 s): a line of light on the pad opens into the column, and he fills in from light
+      const t0 = 0.4;
+      if (was < t0 && t >= t0) { audio.play('beamIn'); this.flashAt(a.x, a.z, BEAM_COL, 7); this.fx.ring(a.x, a.z, 1.3, 0xc8fff4, 0.3); }
+      k = sm(t0, t0 + 0.25, t) * (1 - sm(BEAM_IN - 0.3, BEAM_IN, t)); gather = 1 - sm(t0, t0 + 0.45, t);
+      b = 1 - sm(t0 + 0.2, BEAM_IN - 0.3, t);
+      this.beamZoom = 1 - sm(t0 + 0.3, BEAM_IN + 0.2, t);
+      if (Math.random() < dt * 14 && t > t0 + 0.2 && t < BEAM_IN - 0.3) this.fx.sparksAt(a.x + (Math.random() - 0.5) * 0.7, 0.4 + Math.random() * 1.5, a.z + (Math.random() - 0.5) * 0.7, 1, BEAM_COL, 2.5);
+      if (t >= BEAM_IN) { this.beam = ''; b = 0; k = 0; this.beamZoom = 0; p.inv = 1.2; this.fx.ring(a.x, a.z, 1.8, BEAM_COL, 0.45); }
+    }
+    this.setBeam(b);
+    this.beamFx.draw(a.x, a.z, this.time, k, gather, this.beam === 'in' ? -1 : 1);
+    poseBiped(this.hero, this.time, speed, p.aimYaw, p.moveYaw, {}); this.placeHero();
   }
   private placeHero() { this.hero.root.position.set(this.p.x, 0, this.p.z); this.heroShadow.position.set(this.p.x, 0.04, this.p.z); this.heroContact.position.set(this.p.x, 0.045, this.p.z); this.heroContact.visible = this.heroShadow.visible && this.p.roll <= 0; }
 
@@ -743,8 +811,8 @@ export class Game {
     }
     // lift
     if (lv.lift.active && !this.leaving && Math.hypot(p.x - lv.lift.x, p.z - lv.lift.z) < 1.6 && p.dead === 0) {
-      this.leaving = true; audio.play('lift');
-      this.ev.floorDone();
+      this.leaving = true;
+      this.startBeam('out', lv.lift.x, lv.lift.z);   // 0.13.0: the floor is done once he has gone (updateBeam)
     }
   }
 
@@ -1733,8 +1801,8 @@ export class Game {
     // Low quality: the flat silhouette shadow; wet decks: the mirror image
     const low = this.lowShadow;
     const wet = this.zone.key === 'docks' || this.zone.key === 'transit';
-    for (const o of this.hero.flatShadow ?? []) o.visible = low && p.dead === 0;
-    for (const o of this.hero.reflection ?? []) o.visible = wet;
+    for (const o of this.hero.flatShadow ?? []) o.visible = low && p.dead === 0 && !this.beamHid;
+    for (const o of this.hero.reflection ?? []) o.visible = wet && !this.beamHid;
   }
 
   // ------------------------------------------------------------------ lights: the nearest lamps get the few real lights

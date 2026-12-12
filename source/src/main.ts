@@ -19,7 +19,7 @@ import { STATS, STAT_IDS, STAT_MAX, stat, xpNeed, type Progress, type StatId } f
 import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -70,6 +70,8 @@ let game: Game;
 type Screen = 'title' | 'play' | 'pause' | 'dead' | 'won' | 'lift' | 'shop';
 let screen: Screen = 'title';
 let liftT = 0, liftLean = 0;
+/** 0.13.0: the lift's transporter has already shown him go, so the black before the Armoury is shorter (was 1.1 s). */
+const LIFT_WAIT = 0.8;
 
 const events = {
   radio: (l: string[]) => hud.radio(l),
@@ -305,21 +307,21 @@ function frame(now: number) {
   }
   if (screen === 'lift') {
     liftT += dt;
-    if (liftT > 1.1 && liftT - dt <= 1.1) {
+    if (liftT > LIFT_WAIT && liftT - dt <= LIFT_WAIT) {
       const next = game.floor + 1;
       save.reached = Math.max(save.reached, Math.min(next, TOTAL_FLOORS - 1));
       // 0.9.0: the lift stops at the ARMOURY between floors
       game.arsenal.clear(); store();
       screen = 'shop'; audio.duck(true);
       showShop(() => {
-        menu.hide(); audio.duck(false); screen = 'lift'; liftT = 1.1001;
+        menu.hide(); audio.duck(false); screen = 'lift'; liftT = LIFT_WAIT + 0.0001;
         game.startFloor(next, true);
         post.grade(game.zone.grade.lift, game.zone.grade.gain, game.zone.grade.sat);
         music(zoneSong());
         $('fade').classList.remove('on');
       }, 'lift');
     }
-    if (liftT > 1.6) screen = 'play';
+    if (liftT > LIFT_WAIT + 0.5) screen = 'play';
   }
   if (game) {
     // camera follows the hero closely and shakes. No lead toward the aim (0.3.1): swinging the camera as the aim turned
@@ -328,15 +330,15 @@ function frame(now: number) {
     // 0.11.0: near the lift the camera leans up the deck, so the whole station (gantry, neon sign) is in frame;
     // more once the deck is clear and the lift is live
     const lf = game.level.lift;
-    liftLean += ((game.level.boss ? 0 : Math.max(0, Math.min(1, (11 - Math.hypot(p.x - lf.x, p.z - lf.z)) / 6)) * (lf.active ? 2.8 : 1.3)) - liftLean) * Math.min(1, dt * 2.5);
+    liftLean += ((game.level.boss ? 0 : Math.max(0, Math.min(1, (11 - Math.hypot(p.x - lf.x, p.z - lf.z)) / 6)) * (lf.active ? 2.8 : 1.3) * (1 - game.beamZoom)) - liftLean) * Math.min(1, dt * (game.beam ? 6 : 2.5));   // 0.13.0: while the lift has him the camera comes back onto him
     const target = new THREE.Vector3(p.x, 0, p.z - liftLean);
     camTarget.lerp(target, Math.min(1, dt * 12));
-    if (screen === 'lift' && liftT > 1.1) { liftLean = 0; camTarget.set(p.x, 0, p.z); }
+    if (screen === 'lift' && liftT > LIFT_WAIT) { liftLean = 0; camTarget.set(p.x, 0, p.z); }
     const sh = game.shake * game.shake * 0.6;
     // 0.10.0 (death idea 4): when he falls the camera drifts up and away and the feed breaks into static;
     // (idea 7) when he wakes on the lift pad it starts in close and pulls back out
     const dk = p.dead !== 0 ? Math.min(1, game.dyingT / 2.6) : 0, de = dk * dk * (3 - 2 * dk);
-    const wk = p.wake > 0 ? Math.min(1, p.wake / 2.9) : 0, we = wk * wk;
+    const wk = p.wake > 0 ? Math.min(1, p.wake / 2.9) : 0, we = Math.max(wk * wk, game.beamZoom * 0.45);   // 0.13.0: a small push in on the pad while the lift takes him
     camera.position.set(camTarget.x + CAM.x + (Math.random() - 0.5) * sh, CAM.y + (camera.fov > 40 ? 6 : 0) + de * 9 - we * 9, camTarget.z + CAM.z + (camera.fov > 40 ? 3 : 0) + de * 4 - we * 5.5 + (Math.random() - 0.5) * sh);
     document.body.classList.toggle('signal', p.dead !== 0 && game.dyingT > 0.9);
     if (p.dead !== 0 && game.dyingT > 0.9) { staticT -= dt; if (staticT <= 0) { staticT = 0.5 + Math.random() * 0.6; audio.play('static', 0.5, 0.6 + Math.random() * 0.3); } }
