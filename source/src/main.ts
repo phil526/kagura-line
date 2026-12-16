@@ -19,7 +19,7 @@ import { STATS, STAT_IDS, STAT_MAX, stat, xpNeed, type Progress, type StatId } f
 import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.13.0';
+const VERSION = '0.14.0';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -243,7 +243,7 @@ function showShop(done: () => void, from: 'title' | 'lift' | 'dead', sel = 0, no
       },
     });
   }
-  if (L.heavy) items.push({ label: 'UNEQUIP (CARBINE ONLY)', act: () => { L.heavy = ''; if (game) game.p.useHeavy = false; store(); again(items.length - 1, 'CARBINE ONLY'); }, desc: 'Carry only the carbine. Your weapons stay in the Armoury.' });
+  if (L.heavy) items.push({ label: 'UNEQUIP (RIFLE ONLY)', act: () => { L.heavy = ''; if (game) game.p.useHeavy = false; store(); again(items.length - 1, 'RIFLE ONLY'); }, desc: 'Carry only the rifle. Your weapons stay in the Armoury.' });
   menu.show('ARMOURY', `${cr()}${note ? ` · <b>${note}</b>` : ''}`, items, 'shop', sel);
 }
 

@@ -97,10 +97,31 @@ function makeHoles(): THREE.InstancedMesh {
 }
 const BRASS = new THREE.MeshToonMaterial({ color: 0xc89a40, emissive: 0x302008 });
 const SHELL_GEO = new THREE.CylinderGeometry(0.035, 0.035, 0.12, 6); SHELL_GEO.rotateZ(Math.PI / 2);
+/** How many spent cases can lie on the deck at once (one instanced draw), and how long each stays. */
+const SHELL_MAX = 96, SHELL_LIFE = 6;
+export interface Shell { on: boolean; x: number; y: number; z: number; yaw: number; roll: number; sc: number; vx: number; vy: number; vz: number; life: number; spin: number }
+/**
+ * 0.14.0 (Philip: "a rifle with bullets not projectiles"): a rifle bullet as the reference video draws it: a short fat
+ * dash of flat pale colour with a dark ink line round it and a hot tip, no glow ball. White here; the pool tints it.
+ */
+let bulletTex: THREE.Texture | null = null;
+function bulletPic(): THREE.Texture {
+  if (bulletTex) return bulletTex;
+  const c = document.createElement('canvas'); c.width = 32; c.height = 128;
+  const g = c.getContext('2d')!;
+  const cap = (inset: number, top: number, bot: number) => { const r = 16 - inset; g.beginPath(); g.moveTo(inset, top + r); g.arc(16, top + r, r, Math.PI, 0); g.lineTo(32 - inset, bot - r * 0.5); g.quadraticCurveTo(16, bot + r * 0.6, inset, bot - r * 0.5); g.closePath(); g.fill(); };
+  g.fillStyle = 'rgba(14,11,8,0.92)'; cap(1, 2, 124);            // ink
+  g.fillStyle = '#d8d8d8'; cap(6, 8, 116);                        // body (the tail end a tone down)
+  g.fillStyle = '#ffffff'; cap(6, 8, 78);                         // the bright front two thirds
+  bulletTex = new THREE.CanvasTexture(c); bulletTex.colorSpace = THREE.SRGBColorSpace;
+  return bulletTex;
+}
 
 /** 0.5.2 (idea 10): muzzle flashes and explosions light the courier and the room for a moment (game.ts turns
  *  the newest into real point lights). */
 export const flashes: { x: number; y: number; z: number; col: number; i: number; d: number; life: number; boom: boolean }[] = [];
+
+const _shM = new THREE.Matrix4(), _shQ = new THREE.Quaternion(), _shE = new THREE.Euler(), _shP = new THREE.Vector3(), _shS = new THREE.Vector3();
 
 export class QuadPool {
   mesh: THREE.InstancedMesh;
@@ -139,7 +160,7 @@ interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: n
 
 export class Fx {
   private mflash: QuadPool; private squares: QuadPool; private beams: QuadPool; private inks: QuadPool; private drops: QuadPool;
-  private shells: { m: THREE.Mesh; vx: number; vy: number; vz: number; life: number; spin: number }[] = []; private shellI = 0;
+  private shells: Shell[] = []; private shellI = 0; private shellMesh: THREE.InstancedMesh; private bullets: QuadPool;
   /** 0.7.0 (VFX idea 4): shockwaves and heat shimmer for the post pass (main.ts projects them to the screen). */
   waves: { x: number; z: number; t: number; life: number; size: number; shim: boolean }[] = [];
   private orbs: QuadPool; private orbCores: QuadPool; private tracers: QuadPool; private sparks: QuadPool; private stars: QuadPool; private smoke: QuadPool; private flatGlow: QuadPool;
@@ -184,7 +205,10 @@ export class Fx {
     this.drops = new QuadPool(scene, glow(), 300, false);
     this.holes = makeHoles(); scene.add(this.holes);
     this.reflect = new QuadPool(scene, glow(), 48, true); this.reflect.mesh.renderOrder = 1;
-    for (let i = 0; i < 24; i++) { const m = new THREE.Mesh(SHELL_GEO, BRASS); m.visible = false; scene.add(m); this.shells.push({ m, vx: 0, vy: 0, vz: 0, life: 0, spin: 0 }); }
+    // 0.14.0: spent brass lies on the deck for a few seconds (one instanced mesh, so a long burst costs one draw)
+    this.shellMesh = new THREE.InstancedMesh(SHELL_GEO, BRASS, SHELL_MAX); this.shellMesh.count = 0; this.shellMesh.frustumCulled = false; scene.add(this.shellMesh);
+    for (let i = 0; i < SHELL_MAX; i++) this.shells.push({ on: false, x: 0, y: 0, z: 0, yaw: 0, roll: 0, sc: 1, vx: 0, vy: 0, vz: 0, life: 0, spin: 0 });
+    this.bullets = new QuadPool(scene, bulletPic(), 160, true, false); this.bullets.mesh.renderOrder = 6;
   }
 
   /** 0.8.0 (VFX ideas 1 and 4): a hole punched in a wall (facing nx, nz) that glows orange and cools to black, and stays. */
@@ -240,9 +264,9 @@ export class Fx {
     this.list.push({ x: x + Math.sin(yaw) * off, y, z: z + Math.cos(yaw) * off, vx: 0, vy: 0, vz: 0, life: 0.055, max: 0.055, size, sx, col: new THREE.Color(0xffffff), kind: 'mflash', rot: yaw + Math.PI + (Math.random() - 0.5) * 0.25, grav: 0 });
     if (Math.random() < 0.22) this.list.push({ x: x + Math.sin(yaw) * 0.5, y, z: z + Math.cos(yaw) * 0.5, vx: Math.sin(yaw) * 0.8, vy: 0.7, vz: Math.cos(yaw) * 0.8, life: 0.4, max: 0.4, size: 0.2, col: new THREE.Color(0xc8ced4), kind: 'smoke', rot: Math.random() * 3, grav: -0.4 });
     const sh = this.shells[this.shellI++ % this.shells.length], side = yaw - Math.PI / 2;
-    sh.m.scale.setScalar(1); this.lastShell = sh.m;
-    sh.m.position.set(x - Math.sin(yaw) * 0.35, y - 0.05, z - Math.cos(yaw) * 0.35); sh.m.rotation.set(0, yaw, 0); sh.m.visible = true;
-    sh.vx = Math.sin(side) * (2.4 + Math.random()) - Math.sin(yaw) * 0.8; sh.vz = Math.cos(side) * (2.4 + Math.random()) - Math.cos(yaw) * 0.8; sh.vy = 2.5 + Math.random() * 1.5; sh.life = 1.2; sh.spin = 14 + Math.random() * 10;
+    sh.sc = 1; this.lastShell = sh; sh.on = true;
+    sh.x = x - Math.sin(yaw) * this.shellBack; sh.y = y - 0.02; sh.z = z - Math.cos(yaw) * this.shellBack; sh.yaw = yaw; sh.roll = 0;
+    sh.vx = Math.sin(side) * (2.4 + Math.random()) - Math.sin(yaw) * 0.8; sh.vz = Math.cos(side) * (2.4 + Math.random()) - Math.cos(yaw) * 0.8; sh.vy = 2.5 + Math.random() * 1.5; sh.life = SHELL_LIFE; sh.spin = 14 + Math.random() * 10;
   }
   /** 0.7.0 (idea 5): a lick of flame off a dying machine. */
   flame(x: number, y: number, z: number) {
@@ -354,7 +378,9 @@ export class Fx {
     for (let i = 0; i < 10; i++) { const a = yaw + (Math.random() - 0.5) * arc, rr = r * (0.6 + Math.random() * 0.4); this.list.push({ x: x + Math.sin(a) * rr, y: 1, z: z + Math.cos(a) * rr, vx: Math.sin(a) * 3, vy: 0.5, vz: Math.cos(a) * 3, life: 0.2, max: 0.2, size: 0.14, col: new THREE.Color(col), kind: 'spark', rot: 0, grav: 4 }); }
   }
   private slashes: { m: THREE.Mesh; life: number }[] = [];
-  lastShell: THREE.Mesh | null = null;
+  lastShell: Shell | null = null;
+  /** How far behind the muzzle the spent case leaves the gun (the rifle's port is well back from its long barrel). */
+  shellBack = 0.35;
 
   // ------------------------------------------------------------------ 0.10.0: weapon VFX (Philip: "Add all 10")
   private ribbons: { m: THREE.Mesh; life: number; max: number; vx: number; vz: number; grow: number }[] = [];
@@ -476,7 +502,7 @@ export class Fx {
     }
   }
   /** Draw this frame's rounds and particles. */
-  draw(dt: number, cam: THREE.Camera, foeRounds: { x: number; z: number; vx: number; vz: number; r: number; col: number }[], myRounds: { x: number; z: number; vx: number; vz: number; col: number; big: boolean; y?: number }[], spawns: { x: number; z: number; k: number; col: number }[]) {
+  draw(dt: number, cam: THREE.Camera, foeRounds: { x: number; z: number; vx: number; vz: number; r: number; col: number }[], myRounds: { x: number; z: number; vx: number; vz: number; col: number; big: boolean; y?: number; bul?: boolean }[], spawns: { x: number; z: number; k: number; col: number }[]) {
     this.camQ.copy(cam.quaternion);
     this.time += dt; (this.holes.userData.uT as { value: number }).value = this.time;
     // 0.8.0 (VFX idea 3): flashes and blasts shine back off the wet deck and puddles, a long streak toward the camera
@@ -498,8 +524,18 @@ export class Fx {
       this.orbs.add(b.x, 1.0, b.z, b.r * 4.2, b.r * 4.2, 0, b.col, 0.9, this.camQ); this.orbCores.add(b.x, 1.01, b.z, b.r * 2.1, b.r * 2.1, 0, 0xffffff, 0.95, this.camQ); this.flatGlow.add(b.x, 0.05, b.z, 2.2, 2.2, 0, b.col, 0.1);
     }
     // idea 2: our tracers get a bright head and a longer faint tail
+    this.bullets.begin();
     for (const b of myRounds) {
       const a = Math.atan2(b.vx, b.vz), y = b.y ?? 1.15, l = Math.hypot(b.vx, b.vz) || 1;
+      if (b.bul) {
+        // 0.14.0: rifle bullets: a flat inked dash centred on the round, a thin pale line behind it, a faint
+        // touch of its colour on the deck
+        const len = b.big ? 1.4 : 1.1, w = b.big ? 0.38 : 0.3;
+        this.bullets.add(b.x, y, b.z, w, len, a + Math.PI, b.col, 1.15);
+        this.tracers.add(b.x - (b.vx / l) * (len * 0.5 + 0.7), y, b.z - (b.vz / l) * (len * 0.5 + 0.7), 0.1, 1.6, a, b.col, 0.3);
+        this.flatGlow.add(b.x, 0.05, b.z, 0.9, 1.6, a, b.col, 0.09);
+        continue;
+      }
       this.tracers.add(b.x, y, b.z, b.big ? 0.5 : 0.32, b.big ? 1.8 : 1.4, a, b.col, 1.2);
       this.tracers.add(b.x - (b.vx / l) * 1.4, y, b.z - (b.vz / l) * 1.4, b.big ? 0.3 : 0.16, 2.6, a, b.col, 0.45);
       this.orbCores.add(b.x + (b.vx / l) * 0.35, y, b.z + (b.vz / l) * 0.35, 0.3, 0.3, 0, 0xfff8e0, 1, this.camQ);
@@ -530,13 +566,26 @@ export class Fx {
       else if (p.kind === 'drop') { if (p.y < 0.04) { p.life = 0; continue; } this.drops.add(p.x, p.y, p.z, p.size, p.size * 1.8, 0, p.col, 0.8, this.camQ); }
     }
     this.orbs.end(); this.orbCores.end(); this.tracers.end(); this.sparks.end(); this.stars.end(); this.smoke.end(); this.flatGlow.end();
-    this.inks.end(); this.mflash.end(); this.squares.end(); this.beams.end(); this.drops.end();
+    this.inks.end(); this.mflash.end(); this.squares.end(); this.beams.end(); this.drops.end(); this.bullets.end();
+    let nsh = 0;
     for (const sh of this.shells) {
-      if (!sh.m.visible) continue;
-      sh.life -= dt; sh.vy -= 18 * dt; sh.m.position.x += sh.vx * dt; sh.m.position.y += sh.vy * dt; sh.m.position.z += sh.vz * dt; sh.m.rotation.x += sh.spin * dt;
-      if (sh.m.position.y < 0.04) { sh.m.position.y = 0.04; sh.vy *= -0.4; sh.vx *= 0.5; sh.vz *= 0.5; sh.spin *= 0.5; }
-      if (sh.life <= 0) sh.m.visible = false;
+      if (!sh.on) continue;
+      sh.life -= dt;
+      if (sh.life <= 0) { sh.on = false; continue; }
+      if (sh.spin !== 0) {
+        sh.vy -= 18 * dt; sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.z += sh.vz * dt; sh.roll += sh.spin * dt; sh.yaw += sh.spin * 0.3 * dt;
+        if (sh.y < 0.04) {
+          sh.y = 0.04;
+          if (Math.abs(sh.vy) < 1.2) { sh.vy = 0; sh.vx = sh.vz = 0; sh.spin = 0; }   // at rest: it lies where it stopped
+          else { sh.vy *= -0.4; sh.vx *= 0.5; sh.vz *= 0.5; sh.spin *= 0.5; }
+        }
+      }
+      // the last half second it blinks away, as arcade litter does
+      if (sh.life < 0.5 && Math.floor(sh.life * 24) % 2 === 0) continue;
+      _shQ.setFromEuler(_shE.set(sh.roll, sh.yaw, 0, 'YXZ'));
+      this.shellMesh.setMatrixAt(nsh++, _shM.compose(_shP.set(sh.x, sh.y, sh.z), _shQ, _shS.setScalar(sh.sc)));
     }
+    this.shellMesh.count = nsh; this.shellMesh.instanceMatrix.needsUpdate = true;
     for (let i = this.waves.length - 1; i >= 0; i--) { const w = this.waves[i]; w.t += dt; if (w.t >= w.life) this.waves.splice(i, 1); }
     for (let i = this.chunks.length - 1; i >= 0; i--) {
       const c = this.chunks[i]; c.life -= dt;
@@ -559,7 +608,8 @@ export class Fx {
 
   clear() {
     this.list.length = 0; this.cel.clear(); this.ova.clear(); this.waves.length = 0; this.holeN = 0; this.holes.count = 0;
-    for (const sh of this.shells) sh.m.visible = false;
+    for (const sh of this.shells) sh.on = false;
+    this.shellMesh.count = 0;
     for (const c of this.chunks) { this.scene.remove(c.m); c.m.geometry.dispose(); }
     this.chunks.length = 0;
     for (const b of this.bolts) this.scene.remove(b.line);

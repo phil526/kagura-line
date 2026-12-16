@@ -50,11 +50,14 @@ export interface Foe {
 interface Cable { x0: number; x1: number; z: number; room: Room; t: number; obj: THREE.Group; glow: THREE.Mesh; hit: Set<Foe>; hitP: boolean }
 const CABLE_PERIOD = 3.4, CABLE_LIVE = 1.0, CABLE_WARN = 0.8;
 const MINI_NAMES: Record<string, string> = { docks: 'BOLLARD · DOCK LOADER', transit: 'TURNSTILE · CROWD WARDEN', servers: 'CACHE · STACK SENTINEL' };
-interface Round { x: number; z: number; vx: number; vz: number; r: number; dmg: number; life: number; col: number; pierce: number; big: boolean; hit?: Set<Foe>; accel?: number; turn?: number; bounce?: number; arc?: boolean; home?: boolean; y?: number }
+interface Round { x: number; z: number; vx: number; vz: number; r: number; dmg: number; life: number; col: number; pierce: number; big: boolean; hit?: Set<Foe>; accel?: number; turn?: number; bounce?: number; arc?: boolean; home?: boolean; y?: number; bul?: boolean }
 interface Pickup { x: number; z: number; kind: PowerKind | 'ammo'; t: number; obj: THREE.Object3D }
 interface Spawn { x: number; z: number; type: FoeType; t: number; champion: boolean; mini?: string }
 
 const SWAP_T = 0.3, WAKE_T = 2.9;
+/** 0.14.0: the rifle's bullet speed (m/s), and the hero's poses per second: his body moves 'on twos' like drawn
+ *  animation (the reference's characters are 8-frame drawn loops), while his position, aim and recoil stay smooth. */
+const BULLET_SPEED = 44, CEL_FPS = 12;
 /** 0.13.0: how long the lift's transporter takes to send him (then the screen fades) and to bring him back. */
 const BEAM_OUT = 1.9, BEAM_IN = 1.75, BEAM_COL = 0x3cffd2;
 const MELEE_T = 0.26, COOL_LO = 0.62, COOL_HI = 0.86;
@@ -141,6 +144,7 @@ export class Game {
   amb: THREE.AmbientLight; key: THREE.DirectionalLight;
   flowField: Int16Array | null = null; flowT = 0;
   liftT = 0; leaving = false;
+  private fireK = 0;
   /** 0.13.0: the lift's transporter. 'out' = he is taken apart on the lift pad, 'gone' = the pad stands empty while the
    *  screen fades, 'in' = he is put back together on the next deck's pad. He cannot be moved or hurt meanwhile. */
   beam: '' | 'out' | 'gone' | 'in' = ''; beamT = 0;
@@ -382,7 +386,7 @@ export class Game {
       const ar = this.arsenal;
       if (!ar.id) this.say('NO HEAVY WEAPON · BUY ONE IN THE ARMOURY', '#ffa060', p.x, p.z, 1.2);
       else if (!p.useHeavy && ar.ammo <= 0) this.say(`${WEAPONS[ar.id].unit} EMPTY`, '#ffa060');
-      else { p.useHeavy = !p.useHeavy; this.say(p.useHeavy ? WEAPONS[ar.id].name : 'CARBINE', p.useHeavy ? '#bff4ff' : '#ffd060', p.x, p.z, 0.4); audio.play('clack', 1, 0.7); audio.play('servo', 0.3, 1.4); }
+      else { p.useHeavy = !p.useHeavy; this.say(p.useHeavy ? WEAPONS[ar.id].name : 'RIFLE', p.useHeavy ? '#bff4ff' : '#ffd060', p.x, p.z, 0.4); audio.play('clack', 1, 0.7); audio.play('servo', 0.3, 1.4); }
     }
     p.swapHeld = inp.swap;
     // 0.10.0 (VFX idea 1): the weapon in his hands follows the slot, with a quick flip and a flash on the change
@@ -409,7 +413,11 @@ export class Game {
     if (inp.surge && p.surge >= 100) this.surge();
     const speed = p.roll > 0 ? 0 : Math.hypot(vx, vz);
     const swing = p.meleeT > 0 ? 1 - p.meleeT / MELEE_T : 0;
-    poseBiped(this.hero, this.time, speed, swing > 0 ? p.meleeYaw : p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3, shot: swing > 0 ? undefined : p.shotYaw, melee: swing });
+    // 0.14.0: the rifle sits in his shoulder and kicks back on each shot; he braces when he fires standing still
+    const rifle = p.useHeavy ? 0 : 1;
+    this.fireK += ((p.firing && rifle ? 1 : 0) - this.fireK) * Math.min(1, dt * 9);
+    this.hero.kick = p.recoil * (rifle ? 0.075 : 0.03); this.hero.foreGrip = rifle ? 0.46 : 0.3;
+    poseBiped(this.hero, Math.floor(this.time * CEL_FPS) / CEL_FPS, speed, swing > 0 ? p.meleeYaw : p.aimYaw, p.moveYaw, { roll: p.roll > 0 ? p.roll / 0.36 : 0, recoil: p.recoil, hurt: Math.max(0, p.hurtT - 0.4) / 0.3, shot: swing > 0 ? undefined : p.shotYaw, melee: swing, rifle, firing: this.fireK });
     // 0.11.0: the gun in his hands heats up as it fires (muzzle rings and fins glow, then cool) and its round counter
     // runs from green to red
     if (p.recoil > this.lastRecoil + 0.01) this.gunHeat = Math.min(1, this.gunHeat + 0.05 + 0.06 * p.recoil);
@@ -605,30 +613,31 @@ export class Game {
 
   private fire() {
     const p = this.p;
-    const rate = p.power === 'rapid' ? 0.065 : 0.115;
+    // 0.14.0: the rifle fires faster with lighter bullets, so they leave as a stream (the same damage and heat a second)
+    const rate = p.power === 'rapid' ? 0.05 : 0.08;
     p.fireCd = rate; p.recoil = 1;
-    p.heat += p.power === 'rapid' ? 0.016 : p.power === 'spread' ? 0.03 : 0.024;
+    p.heat += p.power === 'rapid' ? 0.0123 : p.power === 'spread' ? 0.021 : 0.0167;
     if (p.heat >= 1) { p.heat = 1; p.hot = 1.1; this.say('OVERHEAT', '#ffa060'); audio.play('hiss'); audio.play('clank', 0.5, 0.6); }
     const boost = (p.focus > 0 ? 1.6 : 1) * (p.cooled > 0 ? 1.3 : 1);
     const m = new THREE.Vector3(); this.hero.muzzle.getWorldPosition(m);
     const angs = p.power === 'spread' ? [-0.18, 0, 0.18] : [(Math.random() - 0.5) * 0.04];
     for (const a of angs) {
-      const yaw = p.shotYaw + a, s = 40;
+      const yaw = p.shotYaw + a, s = BULLET_SPEED;   // 0.14.0: rifle bullets, a little faster than the old bolts (same reach)
       const pw = p.power;
       // rounds carry the hero's own speed, so on screen (the camera rides with the hero) they run straight along the aim
       const cvx = p.roll > 0 ? 0 : p.vx, cvz = p.roll > 0 ? 0 : p.vz;
-      this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s + cvx, vz: Math.cos(yaw) * s + cvz, r: 0.18, dmg: (pw === 'pierce' ? 14 : 10) * boost, life: pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7,
-        col: boost > 1 ? 0xfff0c0 : pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xffe070, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
+      this.myRounds.push({ x: m.x, z: m.z, y: m.y, vx: Math.sin(yaw) * s + cvx, vz: Math.cos(yaw) * s + cvz, r: 0.18, dmg: (pw === 'pierce' ? 10 : 7) * boost, life: (pw === 'ricochet' ? 1.1 : pw === 'homing' ? 1.0 : 0.7) * (40 / BULLET_SPEED), bul: true,
+        col: boost > 1 ? 0xfff0c0 : pw === 'pierce' ? 0x80f0ff : pw === 'ricochet' ? 0xffa040 : pw === 'arc' ? 0xb0a0ff : pw === 'homing' ? 0x80ffa0 : 0xfff0b4, pierce: pw === 'pierce' ? 4 : 0, big: pw === 'pierce',
         bounce: pw === 'ricochet' ? 2 : 0, arc: pw === 'arc', home: pw === 'homing' });
     }
-    this.fx.muzzle(m.x, m.y, m.z, 0xffd060, p.shotYaw);
+    this.fx.shellBack = 0.78; this.fx.muzzle(m.x, m.y, m.z, 0xffd060, p.shotYaw); this.fx.shellBack = 0.35;   // brass leaves at the port, not the muzzle
     // 0.8.0 (VFX idea 5): each power-up fires with its own look
     if (p.power === 'spread') this.fx.fan(m.x, m.y, m.z, p.shotYaw);
     else if (p.power === 'pierce') this.fx.ricochet(m.x, m.y, m.z, Math.sin(p.shotYaw), Math.cos(p.shotYaw), 2, 0x80f0ff, 12);
     // 0.8.0 sound (ideas 1 and 8): crack + bolt clack ringing in the zone's room, then brass tinkling on the deck
-    audio.play(p.power === 'pierce' ? 'shotBig' : 'shot');
+    audio.play(p.power === 'pierce' ? 'shotBig' : 'shot', 0.82);
     audio.play('clack', p.power === 'rapid' ? 0.6 : 1, 0.92 + Math.random() * 0.16);
-    if (Math.random() < 0.4) audio.play('shells', 0.45, 0.9 + Math.random() * 0.4, (Math.random() - 0.5) * 0.4, { delay: 0.22 + Math.random() * 0.12, verb: 0.1 });
+    if (Math.random() < 0.28) audio.play('shells', 0.45, 0.9 + Math.random() * 0.4, (Math.random() - 0.5) * 0.4, { delay: 0.22 + Math.random() * 0.12, verb: 0.1 });
   }
 
   /** Rail Charge: a held charge lets go as one beam through everything in a line. */
@@ -1463,7 +1472,7 @@ export class Game {
     const lv = this.level, p = this.p;
     for (let i = this.myRounds.length - 1; i >= 0; i--) {
       const b = this.myRounds[i];
-      const steps = 3; let gone = false;
+      const steps = 4; let gone = false;
       // homing: steer toward the nearest foe ahead
       if (b.home) {
         let best: Foe | null = null, bd = 10;
