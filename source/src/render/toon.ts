@@ -44,6 +44,9 @@ export interface Rig {
   aim?: number;
   /** 0.10.0: the heavy weapon models (hidden until swapped in), the carbine's own meshes, and a flip on swap */
   heavy?: Record<string, THREE.Object3D>; carbine?: THREE.Object3D[]; gunSpin?: number;
+  /** 0.14.0: how far the weapon is driven back along its barrel by the last shot (m), and how far along the barrel
+   *  the left hand holds it (the rifle's long handguard, or 0.3 for the heavy weapons). */
+  kick?: number; foreGrip?: number;
 }
 export interface FoeRig {
   root: THREE.Group; spin?: THREE.Object3D; legs: THREE.Object3D[]; turret?: THREE.Object3D; parts: THREE.Mesh[]; muzzle: THREE.Object3D; core?: THREE.Mesh; rig?: Rig;
@@ -263,7 +266,7 @@ export function makeHero(ghost?: THREE.Material): Rig {
 }
 /** Which way the generated model faces in its own file (turned so it faces +Z like the stand-in). */
 const COURIER_FACING = 0;
-const CARBINE_MZ = new THREE.Vector3(0, 0.02, 0.68);
+const CARBINE_MZ = new THREE.Vector3(0, 0.02, 0.96);   // 0.14.0: the rifle's longer barrel
 /** 0.10.0: where each heavy weapon's shots leave, in the gun's frame (tools/blender/make_models.py make_weapons). */
 export const HEAVY_MZ: Record<string, THREE.Vector3> = {
   scatter: new THREE.Vector3(0, 0.03, 0.72), cutter: new THREE.Vector3(0, 0.02, 0.53), blade: new THREE.Vector3(0, 0, 0.6),
@@ -293,7 +296,7 @@ function isHeavy(o: THREE.Object3D) { for (let x: THREE.Object3D | null = o; x; 
 function isUnder(o: THREE.Object3D, top: THREE.Object3D) { for (let x: THREE.Object3D | null = o; x; x = x.parent) if (x === top) return true; return false; }
 
 /** Pose a biped: run cycle from speed, upper body turned to the aim, both hands on the gun. */
-export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number; shot?: number; melee?: number; down?: number; shrug?: number } = {}) {
+export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, moveYaw: number, opts: { roll?: number; hurt?: number; recoil?: number; dead?: number; shot?: number; melee?: number; down?: number; shrug?: number; rifle?: number; firing?: number } = {}) {
   const run = Math.min(1, speed / 6);
   const ph = t * (7 + run * 5);
   const s = Math.sin(ph), c = Math.cos(ph);
@@ -321,6 +324,24 @@ export function poseBiped(r: Rig, t: number, speed: number, aimYaw: number, move
   r.foreL.rotation.set(-0.55, 0, -0.35);
   r.head.rotation.set(0.05 - rec * 0.05, 0, 0);
   if (r.hair) r.hair.rotation.set(-run * 0.08 + Math.abs(s) * 0.05 * run + breathe * 0.01, 0, Math.sin(ph * 0.5) * 0.03 * run);
+  // 0.14.0 (Philip: "a rifle with bullets ... make the animations and visual closer to the original video reference"):
+  // the rifle is held in at the shoulder, not out at arm's length: the right elbow down and back with the hand at his
+  // chest, cheek on the stock, the body leaning into it. While he fires standing still he drops into a braced stance,
+  // one foot forward and the knees bent; every shot jolts the shoulder back.
+  const rf = opts.rifle ?? 0;
+  if (rf > 0) {
+    const fs = opts.firing ?? 0, st = fs * (1 - run);
+    r.armR.rotation.set(-0.12 + rec * 0.16, 0, 0.34);
+    r.foreR.rotation.set(-1.95 + rec * 0.1, 0, 0);
+    r.armL.rotation.set(-0.95 + rec * 0.1, 0, 0.5);
+    r.foreL.rotation.set(-0.8, 0, -0.3);
+    r.torso.rotation.x += 0.1 + fs * 0.08 - rec * 0.05;
+    r.torso.rotation.z = -0.05 * fs;
+    r.head.rotation.set(0.16 - rec * 0.06, 0, -0.14);
+    r.body.position.y -= 0.06 * st;
+    r.legL.rotation.x -= 0.34 * st; r.shinL.rotation.x += 0.36 * st;
+    r.legR.rotation.x += 0.26 * st; r.shinR.rotation.x += 0.3 * st;
+  }
   // 0.6.0 (combat idea 7): a stock strike, a short sweep of the shoulders with the carbine swung across
   const ml = opts.melee ?? 0;
   if (ml > 0) {

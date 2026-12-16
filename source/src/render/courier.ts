@@ -290,7 +290,9 @@ export class CourierModel {
       if (r.gunSpin) this.gun.quaternion.multiply(q3.setFromAxisAngle(v2.set(1, 0, 0), r.gunSpin));
       this.pos('rHand', v3).sub(this.pos('rFore', v1)).normalize();
       this.pos('rHand', this.gun.position).addScaledVector(v3, 0.07);
-      this.tC.set(0, -0.02, 0.3).applyQuaternion(this.gun.quaternion).add(this.gun.position);
+      // 0.14.0: each shot drives the weapon straight back along its barrel (it stays squared to the aim)
+      if (r.kick) this.gun.position.addScaledVector(v4.set(0, 0, 1).applyQuaternion(this.gun.quaternion), -r.kick);
+      this.tC.set(0, -0.02, r.foreGrip ?? 0.3).applyQuaternion(this.gun.quaternion).add(this.gun.position);
       arm(r.armL, r.foreL, 'lUpper', 'lFore', 'lHand', -1, this.tC.clone());
     } else arm(r.armL, r.foreL, 'lUpper', 'lFore', 'lHand', -1, null);
     if (this.extras) {

@@ -189,7 +189,7 @@ export class Arsenal {
           const L = 2.6 + Math.random() * 2.2; g.fx.ribbon([new THREE.Vector3(m.x + Math.sin(a) * 0.5, m.y, m.z + Math.cos(a) * 0.5), new THREE.Vector3(m.x + Math.sin(a) * L, m.y, m.z + Math.cos(a) * L)], 0.07, 0xffe0a0, 0.07);
         }
         // (VFX 2) a wide painted cone and a smoke ring; (7) a big shell, dust kicked up off the deck, plates knocked loose up close
-        g.fx.muzzle(m.x, m.y, m.z, 0xffc060, yaw); if (g.fx.lastShell) g.fx.lastShell.scale.setScalar(1.9);
+        g.fx.muzzle(m.x, m.y, m.z, 0xffc060, yaw); if (g.fx.lastShell) g.fx.lastShell.sc = 1.9;
         g.fx.gunFlash('cone', m.x, m.y, m.z, yaw);
         for (let i = 0; i < 4; i++) g.fx.puff(m.x + dx * (1 + i * 0.5) + (Math.random() - 0.5) * 0.8, 0.25, m.z + dz * (1 + i * 0.5) + (Math.random() - 0.5) * 0.8, 0.5 + Math.random() * 0.3);
         for (const f of g.foes) {

@@ -1110,36 +1110,41 @@ def g_dial(x, y, z, r=0.024):
 def carbine_parts():
     g = [box((0.08, 0.07, 0.34), (0, -0.025, 0.1), GUNM, bevel=0.012),                        # lower receiver
          box((0.074, 0.06, 0.44), (0, 0.035, 0.15), STEEL_D, bevel=0.012),                    # upper receiver
-         box((0.088, 0.088, 0.2), (0, 0.02, 0.37), SHELL, bevel=0.016),                        # off-white handguard
-         cyl(0.022, 0.17, (0, 0.02, 0.545), METAL, axis='z', verts=10),                        # barrel
-         box((0.04, 0.05, 0.03), (0, 0.035, 0.5), STEEL_D),                                    # gas block
-         cyl(0.037, 0.08, (0, 0.02, 0.635), GUNM, axis='z', verts=10),                         # muzzle brake
-         cyl(0.031, 0.022, (0, 0.02, 0.585), HEAT, axis='z', verts=10),                        # the ring that glows hot
-         # skeleton stock, rubber butt pad, cheek pad, an orange tape wrap to match his jacket
-         box((0.05, 0.04, 0.2), (0, 0.035, -0.17), GUNM, bevel=0.01),
-         g_bar((-0.045, -0.06), (-0.06, -0.265), 0.04, 0.028, GUNM),
-         box((0.07, 0.14, 0.03), (0, -0.005, -0.275), RUBBER, bevel=0.008),
+         # 0.14.0 (Philip: "I want the default weapon to be a rifle with bullets"): a full-length rifle. A long
+         # handguard and barrel, a solid stock that reaches his shoulder; the grip, magazine and sights as before.
+         box((0.088, 0.088, 0.3), (0, 0.02, 0.42), SHELL, bevel=0.016),                         # off-white handguard
+         cyl(0.022, 0.32, (0, 0.02, 0.72), METAL, axis='z', verts=10),                         # barrel
+         box((0.04, 0.05, 0.03), (0, 0.035, 0.62), STEEL_D),                                   # gas block
+         cyl(0.012, 0.2, (0, 0.058, 0.52), STEEL_D, axis='z', verts=6),                        # gas tube over the barrel
+         cyl(0.037, 0.09, (0, 0.02, 0.905), GUNM, axis='z', verts=10),                         # muzzle brake
+         cyl(0.031, 0.022, (0, 0.02, 0.845), HEAT, axis='z', verts=10),                        # the ring that glows hot
+         box((0.012, 0.05, 0.012), (0, 0.055, 0.8), STEEL_D),                                  # front sight post on the barrel
+         # solid stock, rubber butt pad, cheek pad, an orange tape wrap to match his jacket
+         box((0.05, 0.04, 0.24), (0, 0.035, -0.19), GUNM, bevel=0.01),
+         box((0.046, 0.085, 0.17), (0, -0.02, -0.215), GUNM, bevel=0.012),
+         g_bar((-0.045, -0.06), (-0.06, -0.305), 0.04, 0.028, GUNM),
+         box((0.07, 0.15, 0.03), (0, -0.01, -0.315), RUBBER, bevel=0.008),
          box((0.056, 0.02, 0.1), (0, 0.062, -0.15), SHELL, bevel=0.006),
-         box((0.054, 0.044, 0.035), (0, 0.035, -0.225), D_ORANGE),
+         box((0.054, 0.044, 0.035), (0, 0.035, -0.265), D_ORANGE),
          # magazine: ribs, base plate, a round counter down each side
          box((0.056, 0.17, 0.075), (0, -0.13, 0.21), GUNM, bevel=0.008, r=rot3(-0.16, 0, 0)),
          box((0.064, 0.02, 0.085), rxp((0, -0.09, 0), (0, -0.13, 0.21), -0.16), STEEL_W, r=rot3(-0.16, 0, 0)),
-         box((0.05, 0.1, 0.045), (0, -0.062, 0.37), GLOVE, bevel=0.01, r=rot3(-0.25, 0, 0)),   # angled fore grip
+         box((0.05, 0.1, 0.045), (0, -0.062, 0.44), GLOVE, bevel=0.01, r=rot3(-0.25, 0, 0)),   # angled fore grip
          box((0.05, 0.05, 0.1), (0, 0.108, 0.1), GUNM, bevel=0.012),                           # optic housing
          cyl(0.019, 0.012, (0, 0.11, 0.153), SIGHT, axis='z', verts=10), cyl(0.017, 0.01, (0, 0.11, 0.047), SIGHT, axis='z', verts=10),
-         box((0.022, 0.014, 0.14), (0, 0.072, 0.37), SIGHT),                                   # glowing sight strip on the handguard
-         box((0.012, 0.045, 0.012), (0, 0.09, 0.455), STEEL_D),                                # front sight post
+         box((0.022, 0.014, 0.2), (0, 0.072, 0.42), SIGHT),                                   # glowing sight strip on the handguard
+         box((0.012, 0.045, 0.012), (0, 0.09, 0.555), STEEL_D),                                # rear of the front sight
          box((0.1, 0.012, 0.022), (0, 0.06, -0.05), D_LIGHT),                                  # charging handle
-         cyl(0.016, 0.08, (0.056, 0.0, 0.4), GUNM, axis='z', verts=8), cyl(0.012, 0.01, (0.056, 0.0, 0.443), SIGHT, axis='z', verts=8),   # side lamp
+         cyl(0.016, 0.08, (0.056, 0.0, 0.5), GUNM, axis='z', verts=8), cyl(0.012, 0.01, (0.056, 0.0, 0.543), SIGHT, axis='z', verts=8),   # side lamp
          box((0.004, 0.028, 0.075), (0.038, 0.04, 0.13), D_DARK), box((0.006, 0.008, 0.075), (0.039, 0.058, 0.13), D_BRASS),             # ejection port
-         torus(0.016, 0.005, (0, -0.088, -0.272), D_LIGHT, axis='x', maj=10, mn=4)]              # sling ring
+         torus(0.016, 0.005, (0, -0.092, -0.312), D_LIGHT, axis='x', maj=10, mn=4)]              # sling ring
     for k in range(3):
         for sx in (-1, 1):
             g.append(box((0.004, 0.008, 0.06), rxp((sx * 0.029, 0.03 - k * 0.035, 0), (0, -0.13, 0.21), -0.16), D_STEEL, r=rot3(-0.16, 0, 0)))
     for sx in (-1, 1):
         g.append(box((0.004, 0.085, 0.012), rxp((sx * 0.03, -0.01, -0.024), (0, -0.13, 0.21), -0.16), AMMO, r=rot3(-0.16, 0, 0)))
-    g += g_grip() + g_guard() + g_rail(-0.04, 0.05, 0.068) + g_rail(0.16, 0.27, 0.068) + g_slots(0.29, 0.45, 0.03, 0.044, 4, h=0.028)
-    g += g_topslots(0.6, 0.67, 0.056, 2, w=0.03) + g_screws([(-0.03, -0.03), (-0.03, 0.23), (0.04, -0.05)], 0.04) + g_label(0.05, -0.02, 0.04, w=0.06, h=0.016)
+    g += g_grip() + g_guard() + g_rail(-0.04, 0.05, 0.068) + g_rail(0.16, 0.27, 0.068) + g_slots(0.3, 0.55, 0.03, 0.044, 6, h=0.028)
+    g += g_topslots(0.87, 0.94, 0.056, 2, w=0.03) + g_screws([(-0.03, -0.03), (-0.03, 0.23), (0.04, -0.05)], 0.04) + g_label(0.05, -0.02, 0.04, w=0.06, h=0.016)
     return g
 
 
