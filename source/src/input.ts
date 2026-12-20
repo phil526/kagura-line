@@ -175,7 +175,7 @@ export class Input {
 
   // ---------------------------------------------------------------- pads
   pads(): Gamepad[] {
-    const list = navigator.getGamepads ? navigator.getGamepads() : [];
+    const list = navigator.getGamepads ? ((globalThis as typeof globalThis & { TrocaderoPad?: { read(): ReturnType<Navigator['getGamepads']> } }).TrocaderoPad?.read() ?? navigator.getGamepads()) : [];
     const out: Gamepad[] = [];
     for (const p of list) if (p && p.connected && p.axes.length >= 2 && p.buttons.length >= 4) out.push(p);
     return out;
