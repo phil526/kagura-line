@@ -191,6 +191,7 @@ export class Game {
     this.amb2.fx = this.fx; this.fx.onBoom = (x, z, size) => { this.amb2.blast(x, z, size); this.boomTail(x, z, size); };
     // 0.8.0 sound (idea 5): sounds sit where they happen on screen
     audio.locate = (x, z) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return [0, 0];
       const [sx, sy] = this.toScreen(x, 1, z), W = window.innerWidth, H = window.innerHeight;
       const ox = Math.max(0, -sx, sx - W) / W, oy = Math.max(0, -sy, sy - H) / H;
       return [Math.max(-1, Math.min(1, (sx / W) * 2 - 1)), Math.min(1, (ox + oy) * 1.6)];
@@ -983,7 +984,7 @@ export class Game {
       }
       if (f.enter > 0) { f.enter -= dt; this.poseFoe(f, dt); if (f.enter <= 0) this.landed(f); continue; }
       f.t += dt; f.flash = Math.max(0, f.flash - dt * 8);
-      const dx = p.x - f.x, dz = p.z - f.z, dist = Math.hypot(dx, dz), toP = Math.atan2(dx, dz);
+      const dx = p.x - f.x, dz = p.z - f.z, dist = Math.hypot(dx, dz) || 0.001, toP = Math.atan2(dx, dz);
       const sees = dist < 22 && lv.sees(f.x, f.z, p.x, p.z);
       const def = DEFS[f.type];
       let mvx = 0, mvz = 0, speed = def.speed;
@@ -1331,6 +1332,7 @@ export class Game {
   }
 
   plateOff(f: Foe, kx: number, kz: number) {
+    if (!Number.isFinite(kx) || !Number.isFinite(kz)) kx = kz = 0;
     const parts = f.rig.parts.filter(m => !m.userData.ink);
     for (let i = 0; i < 2; i++) { const part = parts[Math.floor(Math.random() * parts.length)]; if (part) this.fx.chunk(f.x - kx * f.r * 0.5, 1.1 + Math.random() * 0.8, f.z - kz * f.r * 0.5, (part.userData.base ?? part.material) as THREE.Material, f.type === 'hauler' ? 0.32 : 0.2); }
     this.fx.sparksAt(f.x, 1.3, f.z, 8, 0xffc060, 6); audio.play('clank', 0.7, 0.75);

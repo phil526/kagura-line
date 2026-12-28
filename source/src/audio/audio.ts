@@ -213,6 +213,11 @@ export class Audio {
   }
   setVol(s: number, m: number) { this.sfxVol = s; this.musVol = m; if (this.ctx) { this.sfxGain.gain.value = s; this.musGain.gain.value = m * 0.5; } }
   play(name: string, vol = 1, rate = 1, pan = 0, o: PlayOpts = {}) {
+    // a stray NaN position must never stop the game: Web Audio throws on non-finite values
+    if (!Number.isFinite(vol) || !Number.isFinite(rate)) return;
+    if (!Number.isFinite(pan)) pan = 0;
+    if (o.lp !== undefined && !Number.isFinite(o.lp)) o = { ...o, lp: undefined };
+    if (o.verb !== undefined && !Number.isFinite(o.verb)) o = { ...o, verb: undefined };
     const recs = this.rec[name];
     if (!this.ctx || (!this.bufs[name] && !recs)) return;
     const c = this.ctx, now = c.currentTime + (o.delay ?? 0);
@@ -236,13 +241,17 @@ export class Audio {
   /** 5: a sound at a point in the world: panned by where it is on screen, quieter and muffled when it is off screen. */
   at(name: string, x: number, z: number, vol = 1, rate = 1) {
     if (!this.locate) { this.play(name, vol, rate); return; }
+    if (!Number.isFinite(x) || !Number.isFinite(z)) { this.play(name, vol, rate); return; }
     const [pan, off] = this.locate(x, z);
-    if (off >= 1) return;
+    if (!(off < 1)) return;
     this.play(name, vol * (1 - 0.65 * off), rate, pan * 0.8, off > 0.02 ? { lp: 4200 - 3500 * off, verb: (VERB[name] ?? 0.15) + 0.25 * off } : {});
   }
   /** A held sound driven every frame (heat whine, gull rotors). level 0 lets it fade out. */
   tone(name: 'whine' | 'rotor' | 'drone', level: number, freq: number, pan = 0) {
     if (!this.ctx || !this.noiseBuf) return;
+    if (!Number.isFinite(level)) level = 0;
+    if (!Number.isFinite(freq) || freq <= 0) freq = 440;
+    if (!Number.isFinite(pan)) pan = 0;
     const c = this.ctx, t = c.currentTime;
     let L = this.loops[name];
     if (!L) {
