@@ -19,7 +19,7 @@ import { STATS, STAT_IDS, STAT_MAX, stat, xpNeed, type Progress, type StatId } f
 import { WEAPONS, WEAPON_IDS, refillPrice, type Loadout, type WeaponId } from './weapons';
 import { DEATH_SUB, DEATH_TITLE, ENDING_CHOICES, ENDING_REVEAL } from './story';
 
-const VERSION = '0.14.0';
+const VERSION = '0.14.1';
 const $ = (id: string) => document.getElementById(id)!;
 const qs = new URLSearchParams(location.search);
 
@@ -278,7 +278,9 @@ function xboxHelp() {
   const n = $('xbox');
   const ready = input.pads().length > 0;
   n.innerHTML = ready ? 'CONTROLLER READY' : 'HOLD THE MENU BUTTON, THEN CHOOSE <b>USE GAME CONTROLS</b><br>HOLD THE VIEW BUTTON FOR FULL SCREEN';
-  n.classList.toggle('on', !ready || (performance.now() - readyAt < 3000));
+  // 0.14.1: menus only, so it never sits over the dispatch box or the deck while playing
+  const inMenu = screen !== 'play' && screen !== 'lift';
+  n.classList.toggle('on', inMenu && (!ready || (performance.now() - readyAt < 3000)));
   if (ready && !readyAt) readyAt = performance.now();
 }
 let readyAt = 0;

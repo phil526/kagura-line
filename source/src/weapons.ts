@@ -194,7 +194,7 @@ export class Arsenal {
         for (let i = 0; i < 4; i++) g.fx.puff(m.x + dx * (1 + i * 0.5) + (Math.random() - 0.5) * 0.8, 0.25, m.z + dz * (1 + i * 0.5) + (Math.random() - 0.5) * 0.8, 0.5 + Math.random() * 0.3);
         for (const f of g.foes) {
           if (f.dead || f.enter > 0 || f.plates >= 3 || !(f.type === 'hauler' || f.type === 'picket' || f.type === 'turret' || f.champion)) continue;
-          const rx = f.x - m.x, rz = f.z - m.z, d = Math.hypot(rx, rz);
+          const rx = f.x - m.x, rz = f.z - m.z, d = Math.hypot(rx, rz) || 1;
           if (d < 4.5 + f.r && Math.abs(angDiff(yaw, Math.atan2(rx, rz))) < 0.4 && Math.random() < 0.55) { f.plates++; g.plateOff(f, rx / d, rz / d); g.fx.sparksAt(f.x, 1.3, f.z, 10, 0xffe0a0, 8); }
         }
         audio.play('shotBig'); audio.play('boom', 0.18, 2.2); setTimeout(() => audio.play('clank', 0.5, 1.3), 260);
